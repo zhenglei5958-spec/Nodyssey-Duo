@@ -134,7 +134,7 @@ class SettingsRepository(
                     ?: DisplayDensity.STANDARD,
                 scrollDamping = preferences[KEY_SCROLL_DAMPING]
                     ?.let { runCatching { ScrollDamping.valueOf(it) }.getOrNull() }
-                    ?: ScrollDamping.MODERATE,
+                    ?: ScrollDamping.STANDARD,
                 stickerUniformSize = preferences[KEY_STICKER_UNIFORM_SIZE] ?: true,
                 stickerSize = (preferences[KEY_STICKER_SIZE] ?: DEFAULT_STICKER_SIZE_SP)
                     .coerceIn(MIN_STICKER_SIZE_SP, MAX_STICKER_SIZE_SP),
@@ -1078,7 +1078,7 @@ data class UserSettings(
      * 滚动阻尼 — how hard a reading list's fling decelerates on Android, where Compose's own glide
      * misses the damping the ROM gives the system's lists. iOS keeps UIKit's and does not offer it.
      */
-    val scrollDamping: ScrollDamping = ScrollDamping.MODERATE,
+    val scrollDamping: ScrollDamping = ScrollDamping.STANDARD,
     /**
      * 表情统一缩限. True — the default — draws every inline sticker in the same [stickerSize] square,
      * which at its smallest is the 20sp box that keeps a sticker inside a line of body text. False

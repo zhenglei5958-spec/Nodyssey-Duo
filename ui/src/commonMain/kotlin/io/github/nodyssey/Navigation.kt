@@ -701,11 +701,14 @@ fun MainNavigation(
         // can crash HWUI in an offscreen layer. Stop before the page enters and resume once its
         // outgoing scene is disposed. Backdrop 2.0.1 has no way to exclude a descendant from capture.
         val webPageVisible = entries.lastOrNull()?.metadata?.get(WebPageKey) == true || composedWebPages.intValue > 0
+        // Disable the full-screen nav capture while the bottom bar is leaving so page push
+        // transitions do not blur and refract two overlapping screens at once.
         val navBackdrop = rememberLiquidGlassBackdrop(
             layers.page,
             enabled = !webPageVisible && layers.backdropGlass && (
-                bottomBarVisibility.currentState || bottomBarVisibility.targetState || !bottomBarVisibility.isIdle ||
-                    clipboardSnackbar.currentSnackbarData != null || composedNotices > 0
+                bottomBarVisibility.targetState ||
+                    clipboardSnackbar.currentSnackbarData != null ||
+                    composedNotices > 0
                 ),
         )
         val overlayBottomClearance = remember { OverlayBottomClearanceState() }

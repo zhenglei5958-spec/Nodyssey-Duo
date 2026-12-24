@@ -410,7 +410,7 @@ class UserscriptJsBridge(
                     fr.readAsDataURL(blob);
                   }).catch(function(e){ __ndLog('error', 'blob download failed: ' + e); });
                 }, true);
-                // Android WebView backdrop-filter + soft keyboard blank repaint nudge.
+                // Android WebView backdrop-filter + soft keyboard blank repaint nudge (gated to open modals).
                 var __ndViewportSym = Symbol.for('nodyssey.duo.viewportHooked');
                 if (window.visualViewport && !window[__ndViewportSym]) {
                   Object.defineProperty(window, __ndViewportSym, { value: true, enumerable: false, configurable: false });
@@ -420,6 +420,8 @@ class UserscriptJsBridge(
                     __ndRepaintTimer = setTimeout(function() {
                       var el = document.documentElement;
                       if (!el) return;
+                      var hasModal = el.classList.contains('nsx-modal-open') || !!document.querySelector('dialog[open]');
+                      if (!hasModal) return;
                       el.style.willChange = 'transform';
                       requestAnimationFrame(function(){ requestAnimationFrame(function(){ el.style.removeProperty('will-change'); }); });
                     }, 150);

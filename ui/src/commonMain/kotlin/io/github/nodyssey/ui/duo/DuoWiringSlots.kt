@@ -1,5 +1,12 @@
 package io.github.nodyssey.ui.duo
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -11,7 +18,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -19,11 +25,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.nodyssey.duo.gaps.DuoAccountAssessment
 import io.github.nodyssey.duo.gaps.DuoAccountMetricsInput
 import io.github.nodyssey.duo.gaps.DuoAccountScorer
 import io.github.nodyssey.duo.gaps.DuoGapsStore
+import io.github.nodyssey.duo.gaps.DuoRelationSnapshot
 import io.github.nodyssey.duo.gaps.DuoRulingsRepository
 import io.github.nodyssey.ui.duo.gaps.DuoBlacklistBadge
 import io.github.nodyssey.ui.duo.gaps.DuoFriendBadge
@@ -38,6 +47,7 @@ import io.github.nodyssey.ui.resources.duo_nav_score_failed
 import io.github.nodyssey.ui.resources.duo_nav_score_loading
 import io.github.nodyssey.ui.resources.duo_nav_user_relations_title
 import io.github.plaza.core.AppClock
+import io.github.plaza.designsys.theme.LocalEinkMode
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
@@ -50,11 +60,12 @@ fun DuoAuthorRelationBadges(
     store: DuoGapsStore?,
     username: String?,
     modifier: Modifier = Modifier,
+    relations: DuoRelationSnapshot? = null,
 ) {
-    if (store == null || username.isNullOrBlank()) return
-    val relations by store.relations.collectAsState()
-    val friend = if (relations.settings.friendsEnabled) relations.friends[username] else null
-    val blacklist = if (relations.settings.blacklistEnabled) relations.blacklist[username] else null
+    if (username.isNullOrBlank()) return
+    val resolved = relations ?: store?.relations?.collectAsStateWithLifecycle()?.value ?: return
+    val friend = if (resolved.settings.friendsEnabled) resolved.friends[username] else null
+    val blacklist = if (resolved.settings.blacklistEnabled) resolved.blacklist[username] else null
     if (friend == null && blacklist == null) return
     Row(
         modifier = modifier,
@@ -62,7 +73,7 @@ fun DuoAuthorRelationBadges(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (friend != null) {
-            DuoFriendBadge(remark = friend.remark, highlightHex = relations.settings.friendsHighlightHex)
+            DuoFriendBadge(remark = friend.remark, highlightHex = resolved.settings.friendsHighlightHex)
         }
         if (blacklist != null) {
             DuoBlacklistBadge(remark = blacklist.remark)
@@ -89,27 +100,37 @@ fun DuoUserSpacePanel(
     modifier: Modifier = Modifier,
 ) {
     if (username.isBlank()) return
+    val eink = LocalEinkMode.current
     val scope = rememberCoroutineScope()
-    var assessment by remember(uid, fallbackMetrics) {
+    val stableFallback = remember(
+        fallbackMetrics.joinedDateRaw,
+        fallbackMetrics.daysFallback,
+        fallbackMetrics.level,
+        fallbackMetrics.legs,
+        fallbackMetrics.stars,
+        fallbackMetrics.posts,
+        fallbackMetrics.comments,
+    ) { fallbackMetrics }
+    var assessment by remember(uid) {
         mutableStateOf<DuoAccountAssessment?>(null)
     }
     var scoreLoading by remember(uid) { mutableStateOf(scoreFetcher != null) }
     var scoreFailed by remember(uid) { mutableStateOf(false) }
 
-    LaunchedEffect(uid, scoreFetcher, fallbackMetrics) {
+    LaunchedEffect(uid, scoreFetcher, stableFallback) {
         val now = AppClock.System.nowMillis()
         if (scoreFetcher != null) {
             scoreLoading = true
             scoreFailed = false
             val fetched = scoreFetcher(uid)
-            val resolved = fetched ?: fallbackMetrics
-            if (fetched == null && fallbackMetrics.stars == null) {
+            val resolved = fetched ?: stableFallback
+            if (fetched == null && stableFallback.stars == null) {
                 scoreFailed = true
             }
             assessment = DuoAccountScorer.evaluate(resolved, now)
             scoreLoading = false
         } else {
-            assessment = DuoAccountScorer.evaluate(fallbackMetrics, now)
+            assessment = DuoAccountScorer.evaluate(stableFallback, now)
         }
     }
 
@@ -121,30 +142,43 @@ fun DuoUserSpacePanel(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (scoreLoading && assessment == null) {
-            Text(
-                text = stringResource(Res.string.duo_nav_score_loading),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        } else {
-            assessment?.let { evaluated ->
-                DuoScoreBadge(
-                    assessment = evaluated,
-                    username = username,
-                )
-            }
-            if (scoreFailed) {
+        val showLoading = scoreLoading && assessment == null
+        AnimatedContent(
+            targetState = Triple(showLoading, assessment, scoreFailed),
+            transitionSpec = {
+                val fadeSpec = if (eink) snap<Float>() else spring<Float>(dampingRatio = 0.92f, stiffness = 560f)
+                val sizeSpec = if (eink) snap<IntSize>() else spring<IntSize>(dampingRatio = 0.92f, stiffness = 560f)
+                (fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec)).using(SizeTransform(clip = false) { _, _ -> sizeSpec })
+            },
+            label = "duo-user-score",
+        ) { (loading, evaluated, failed) ->
+            if (loading) {
                 Text(
-                    text = stringResource(Res.string.duo_nav_score_failed),
+                    text = stringResource(Res.string.duo_nav_score_loading),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    evaluated?.let {
+                        DuoScoreBadge(
+                            assessment = it,
+                            username = username,
+                        )
+                    }
+                    if (failed) {
+                        Text(
+                            text = stringResource(Res.string.duo_nav_score_failed),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
         }
 
         if (!isSelf && gapsStore != null) {
-            val relations by gapsStore.relations.collectAsState()
+            val relations by gapsStore.relations.collectAsStateWithLifecycle()
             val isFriend = relations.friends.containsKey(username)
             val isBlacklisted = relations.blacklist.containsKey(username)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

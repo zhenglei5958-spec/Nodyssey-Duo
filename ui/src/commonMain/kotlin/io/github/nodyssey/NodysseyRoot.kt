@@ -179,7 +179,7 @@ internal fun NodysseyChrome(
         .collectAsStateWithLifecycle(initialValue = initialSettings)
     val settings = storedSettings ?: UserSettings()
 
-    ApplyDisplayRefreshRate(if (settings.einkMode) 0 else settings.displayRefreshRate)
+    ApplyDisplayRefreshRate(if (settings.einkMode) RELEASE_REFRESH_RATE else settings.displayRefreshRate)
 
     // 语言, put into the platform's own idea of a locale — the notification bodies `:app` posts,
     // what a WebView reports, `Accept-Language`, the separators a grouped number is written with.
@@ -324,6 +324,9 @@ internal fun NodysseyChrome(
         }
     }
 }
+
+/** Sentinel telling Android to release any high-refresh window vote (used in e-ink mode). */
+private const val RELEASE_REFRESH_RATE = -1
 
 /** 滚动阻尼's level as a multiple of the platform's fling friction; see [ReadingFlingFriction]. */
 private fun ScrollDamping.flingFriction(): Float =

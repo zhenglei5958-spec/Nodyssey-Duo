@@ -13,6 +13,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -80,23 +81,28 @@ fun buildDuoHighlightedText(
     ranges: List<DuoTextRange>,
     highlightColorHex: String? = null,
 ): AnnotatedString {
-    if (ranges.isEmpty() || text.isEmpty()) return AnnotatedString(text)
     val darkTheme = LocalPlazaDarkTheme.current
-    val defaultBg = if (darkTheme) Color(0xFF084843) else Color(0xFFB8EAE0)
-    val bg = parseHexColorOrNull(highlightColorHex)?.copy(alpha = if (darkTheme) 0.35f else 0.45f) ?: defaultBg
-    val fg = if (darkTheme) Color(0xFFADF0DD) else Color(0xFF0D3D38)
+    return remember(text, ranges, highlightColorHex, darkTheme) {
+        if (ranges.isEmpty() || text.isEmpty()) {
+            AnnotatedString(text)
+        } else {
+            val defaultBg = if (darkTheme) Color(0xFF084843) else Color(0xFFB8EAE0)
+            val bg = parseHexColorOrNull(highlightColorHex)?.copy(alpha = if (darkTheme) 0.35f else 0.45f) ?: defaultBg
+            val fg = if (darkTheme) Color(0xFFADF0DD) else Color(0xFF0D3D38)
 
-    return buildAnnotatedString {
-        append(text)
-        for (range in ranges) {
-            val start = range.start.coerceIn(0, text.length)
-            val end = range.endExclusive.coerceIn(start, text.length)
-            if (end > start) {
-                addStyle(
-                    style = SpanStyle(background = bg, color = fg, fontWeight = FontWeight.Medium),
-                    start = start,
-                    end = end,
-                )
+            buildAnnotatedString {
+                append(text)
+                for (range in ranges) {
+                    val start = range.start.coerceIn(0, text.length)
+                    val end = range.endExclusive.coerceIn(start, text.length)
+                    if (end > start) {
+                        addStyle(
+                            style = SpanStyle(background = bg, color = fg, fontWeight = FontWeight.Medium),
+                            start = start,
+                            end = end,
+                        )
+                    }
+                }
             }
         }
     }

@@ -1,6 +1,7 @@
 package io.github.nodyssey.duo.gaps
 
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
 import io.github.nodyssey.data.sticker.encodeSegment
 import io.github.plaza.core.AppClock
 import io.github.plaza.core.net.MinIntervalGate
@@ -74,6 +75,7 @@ sealed interface DuoRulingsResult {
  * - In-flight request deduplication per exact username.
  * - Transient/HTTP errors are never cached.
  */
+@Stable
 class DuoRulingsRepository(
     private val fetcher: DuoHttpFetcher,
     private val clock: AppClock = AppClock.System,

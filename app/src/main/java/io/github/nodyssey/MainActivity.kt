@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.widget.Toast
@@ -82,6 +83,9 @@ class MainActivity : ComponentActivity() {
         launchRequest =
             launchRequestOf(intent, isRecreation = savedInstanceState != null, contentResolver, packageName)
         val initialSettings = readSettingsForFirstFrame(container.settingsRepository)
+        if (initialSettings?.einkMode != true && (initialSettings?.displayRefreshRate ?: 0) == 0) {
+            applyInitialHighRefreshRate()
+        }
 
         setContent {
             val runtime by app.sites.state.collectAsStateWithLifecycle()
@@ -126,6 +130,34 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         launchRequest = requestOf(intent, contentResolver, packageName)
+    }
+
+    /**
+     * Votes for the highest refresh rate at the current physical resolution before the first frame,
+     * preventing OEM skins from locking sideloaded package IDs to 60 Hz during startup.
+     */
+    @Suppress("DEPRECATION")
+    private fun applyInitialHighRefreshRate() {
+        val currentDisplay =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display else windowManager.defaultDisplay
+        val currentMode = currentDisplay?.mode ?: return
+        val bestMode =
+            currentDisplay.supportedModes
+                .filter {
+                    it.physicalWidth == currentMode.physicalWidth &&
+                        it.physicalHeight == currentMode.physicalHeight &&
+                        it.refreshRate.isFinite() &&
+                        it.refreshRate > 0f
+                }.maxByOrNull { it.refreshRate }
+                ?: return
+        val attributes = window.attributes
+        if (attributes.preferredRefreshRate != bestMode.refreshRate ||
+            attributes.preferredDisplayModeId != bestMode.modeId
+        ) {
+            attributes.preferredRefreshRate = bestMode.refreshRate
+            attributes.preferredDisplayModeId = bestMode.modeId
+            window.attributes = attributes
+        }
     }
 
     companion object {

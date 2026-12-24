@@ -8,6 +8,8 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -49,9 +51,21 @@ internal fun <T : Any> NodysseyNavDisplay(
     sharedTransitionScope: SharedTransitionScope? = null,
     sharedThreadTransitions: Boolean = true,
 ) {
-    val spatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
-    // Material sheets use fastEffectsSpec for hiding: quick, with no overshoot back into view.
-    val returnSpec = MaterialTheme.motionScheme.fastEffectsSpec<IntOffset>()
+    // Crisp critically-damped springs tuned for 120 Hz: fast initial velocity, zero mushy bounce.
+    val spatialSpec = remember {
+        spring<IntOffset>(
+            dampingRatio = 0.94f,
+            stiffness = 580f,
+            visibilityThreshold = IntOffset.VisibilityThreshold,
+        )
+    }
+    val returnSpec = remember {
+        spring<IntOffset>(
+            dampingRatio = 0.96f,
+            stiffness = 680f,
+            visibilityThreshold = IntOffset.VisibilityThreshold,
+        )
+    }
     val viewerEnter = MaterialTheme.motionScheme.slowEffectsSpec<Float>()
     val viewerExit = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
     val viewerStrategy = remember(eink, viewerEnter, viewerExit) {

@@ -1,5 +1,13 @@
 package io.github.nodyssey.ui.duo.gaps
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -41,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.nodyssey.duo.gaps.DuoBlacklistEntry
@@ -130,6 +139,7 @@ import io.github.plaza.designsys.component.TonalTag
 import io.github.plaza.designsys.component.UserAvatar
 import io.github.plaza.designsys.component.rememberClipboardCopy
 import io.github.plaza.designsys.component.rememberOneHandAppBarState
+import io.github.plaza.designsys.theme.LocalEinkMode
 import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.readableWidth
 import kotlinx.coroutines.launch
@@ -151,6 +161,7 @@ fun DuoRulesScreen(
     val scope = rememberCoroutineScope()
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
 
+    val eink = LocalEinkMode.current
     val loaded by store.isLoaded.collectAsStateWithLifecycle()
     LaunchedEffect(store, loaded) {
         if (!loaded) store.load()
@@ -189,18 +200,36 @@ fun DuoRulesScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            when (selectedTab) {
-                0 -> KeywordRulesTab(
-                    store = store,
-                    onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
-                )
+            AnimatedContent(
+                targetState = selectedTab,
+                transitionSpec = {
+                    if (eink) {
+                        fadeIn(snap()) togetherWith fadeOut(snap())
+                    } else {
+                        val direction = if (targetState > initialState) 1 else -1
+                        val slideSpec = spring<IntOffset>(dampingRatio = 0.92f, stiffness = 560f)
+                        val fadeSpec = spring<Float>(dampingRatio = 0.92f, stiffness = 560f)
+                        (slideInHorizontally(slideSpec) { (it / 8) * direction } + fadeIn(fadeSpec)) togetherWith
+                            (slideOutHorizontally(slideSpec) { -(it / 8) * direction } + fadeOut(fadeSpec))
+                    }
+                },
+                label = "duo-rules-tab",
+            ) { tab ->
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
+                    when (tab) {
+                        0 -> KeywordRulesTab(
+                            store = store,
+                            onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+                        )
 
-                1 -> FilterSettingsTab(store = store)
+                        1 -> FilterSettingsTab(store = store)
 
-                else -> RelationsTab(
-                    store = store,
-                    onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
-                )
+                        else -> RelationsTab(
+                            store = store,
+                            onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+                        )
+                    }
+                }
             }
         }
     }

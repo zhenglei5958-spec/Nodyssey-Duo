@@ -285,30 +285,6 @@ fun LiquidGlassBottomTabs(
                         .graphicsLayer {
                             translationX = panelOffset
                         }
-                        .drawBackdrop(
-                            backdrop = backdrop,
-                            shape = { FloatingCapsuleShape },
-                            effects = {
-                                val progress = drag.pressProgress
-                                vibrancy()
-                                blur(8.dp.toPx())
-                                if (isRuntimeShaderSupported()) {
-                                    lens(
-                                        refractionHeight = 24.dp.toPx() * progress,
-                                        refractionAmount = 24.dp.toPx() * progress,
-                                    )
-                                }
-                            },
-                            highlight = {
-                                glassSurfaceHighlight(
-                                    darkTheme = darkTheme,
-                                    style = GlassSurfaceStyle.Navigation,
-                                    alphaScale = drag.pressProgress,
-                                )
-                            },
-                            shadow = null,
-                            onDrawSurface = { drawRect(containerColor) },
-                        )
                         .then(interactiveHighlight.modifier)
                         .fillMaxWidth()
                         .fillMaxHeight()

@@ -1,6 +1,7 @@
 package io.github.nodyssey.duo.gaps
 
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
 import io.github.plaza.core.AppClock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -85,6 +86,7 @@ data class DuoRelationSnapshot(
  * When a user is added to or switched to [DuoBlacklistMode.OFFICIAL], or removed with a known
  * `userId`, optional server sync is triggered via [blockListSync].
  */
+@Stable
 class DuoRelationStore(
     private val blockListSync: DuoBlockListSync = NoOpDuoBlockListSync,
     private val clock: AppClock = AppClock.System,

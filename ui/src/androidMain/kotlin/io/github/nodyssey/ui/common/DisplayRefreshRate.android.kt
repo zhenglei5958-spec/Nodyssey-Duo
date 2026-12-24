@@ -30,21 +30,24 @@ internal actual fun rememberDisplayRefreshRates(): Set<Int>? {
 
 @Composable
 internal actual fun ApplyDisplayRefreshRate(hertz: Int) {
-    if (hertz == 0) return
     val window = LocalActivity.current?.window ?: return
     val view = LocalView.current
     DisposableEffect(window, view, hertz) {
         val preference = WindowRefreshRateOverride(window)
+        if (hertz < 0) {
+            // Negative sentinel (e-ink mode) clears any high-refresh vote set during startup.
+            preference.release()
+            return@DisposableEffect onDispose { preference.restore() }
+        }
         val stop = observeDisplayChanges(view) {
             val display = view.display
             val current = display?.mode
-            preference.apply(
-                if (display != null && current != null) {
-                    requestedRefreshRate(hertz, current.physicalWidth, current.physicalHeight, display.refreshModes())
-                } else {
-                    0f
-                },
-            )
+            val mode = if (display != null && current != null) {
+                selectRefreshRateMode(hertz, current.physicalWidth, current.physicalHeight, display.modeSpecs())
+            } else {
+                null
+            }
+            preference.apply(mode?.hertz ?: 0f, mode?.modeId ?: 0)
         }
         onDispose {
             stop()
@@ -64,33 +67,66 @@ private fun supportedRefreshRates(display: Display?): Set<Int> {
 private fun Display.refreshModes(): List<RefreshRateMode> =
     supportedModes.map { RefreshRateMode(it.physicalWidth, it.physicalHeight, it.refreshRate) }
 
-internal data class RefreshRateMode(val width: Int, val height: Int, val hertz: Float)
+private fun Display.modeSpecs(): List<RefreshRateMode> =
+    supportedModes.map { RefreshRateMode(it.physicalWidth, it.physicalHeight, it.refreshRate, it.modeId) }
 
-/** Match reported modes without changing resolution; 59.94/119.88 are 60/120 Hz choices. */
+internal data class RefreshRateMode(
+    val width: Int,
+    val height: Int,
+    val hertz: Float,
+    val modeId: Int = 0,
+)
+
+/** Highest valid refresh rate reported at the current physical resolution (for HyperOS auto-max). */
+internal fun maxRefreshRate(width: Int, height: Int, modes: List<RefreshRateMode>): Float =
+    selectRefreshRateMode(0, width, height, modes)?.hertz ?: 0f
+
+/** Match reported modes without changing resolution; `hertz == 0` picks the highest rate available. */
 internal fun requestedRefreshRate(hertz: Int, width: Int, height: Int, modes: List<RefreshRateMode>): Float =
-    if (hertz <= 0) {
-        0f
+    selectRefreshRateMode(hertz, width, height, modes)?.hertz ?: 0f
+
+private fun selectRefreshRateMode(
+    hertz: Int,
+    width: Int,
+    height: Int,
+    modes: List<RefreshRateMode>,
+): RefreshRateMode? {
+    val candidates = modes.filter { it.width == width && it.height == height && it.hertz.isFinite() && it.hertz > 0f }
+    if (candidates.isEmpty()) return null
+    return if (hertz < 0) {
+        null
+    } else if (hertz == 0) {
+        candidates.maxByOrNull { it.hertz }
     } else {
-        modes.filter { it.width == width && it.height == height && it.hertz.isFinite() && it.hertz > 0f }
+        candidates
             .minByOrNull { abs(it.hertz - hertz) }
-            ?.hertz
-            ?.takeIf { abs(it - hertz) < 1f }
-            ?: 0f
+            ?.takeIf { abs(it.hertz - hertz) < 1f }
     }
+}
 
 /** Restore just our two fields, preserving unrelated window changes made while the preference lived. */
 internal class WindowRefreshRateOverride(private val window: Window) {
     private val originalRate = window.attributes.preferredRefreshRate
     private val originalMode = window.attributes.preferredDisplayModeId
 
-    fun apply(hertz: Float) {
+    fun apply(hertz: Float, modeId: Int = 0) {
         val attributes = window.attributes
         val rate = if (hertz > 0f) hertz else originalRate
-        // A nonzero mode id overrides preferredRefreshRate, and could also change resolution.
-        val mode = if (hertz > 0f) 0 else originalMode
+        // Keep the caller's modeId when provided for the same physical resolution; default 0 leaves
+        // mode selection to the compositor unless explicitly matched.
+        val mode = if (hertz > 0f) modeId else originalMode
         if (attributes.preferredRefreshRate != rate || attributes.preferredDisplayModeId != mode) {
             attributes.preferredRefreshRate = rate
             attributes.preferredDisplayModeId = mode
+            window.attributes = attributes
+        }
+    }
+
+    fun release() {
+        val attributes = window.attributes
+        if (attributes.preferredRefreshRate != 0f || attributes.preferredDisplayModeId != 0) {
+            attributes.preferredRefreshRate = 0f
+            attributes.preferredDisplayModeId = 0
             window.attributes = attributes
         }
     }

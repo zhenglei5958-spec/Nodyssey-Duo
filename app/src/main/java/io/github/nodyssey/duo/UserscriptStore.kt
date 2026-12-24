@@ -42,6 +42,10 @@ class UserscriptStore(
         }
 
     private val registryLock = Any()
+    private val textCacheLock = Any()
+    private val sourceCache = LinkedHashMap<String, String>(8, 0.75f, true)
+    private val requireCache = LinkedHashMap<String, String>(8, 0.75f, true)
+    private var cachedTextBytes = 0
     private val storageCaches = ConcurrentHashMap<String, ConcurrentHashMap<String, String>>()
     private val storageLocks = ConcurrentHashMap<String, Any>()
     private val dirtyScripts = ConcurrentHashMap.newKeySet<String>()
@@ -55,19 +59,35 @@ class UserscriptStore(
         requiresDir.mkdirs()
         storageDir.mkdirs()
         _scripts.value = loadRegistry()
+        prewarmEnabledScripts()
     }
 
     fun getScript(scriptId: String): InstalledUserscript? = _scripts.value.firstOrNull { it.id == scriptId }
 
     fun readSource(scriptId: String): String? {
+        if (!isSafeId(scriptId)) return null
+        synchronized(textCacheLock) {
+            sourceCache[scriptId]?.let { return it }
+        }
         val file = scriptFile(scriptId)
-        return if (file.isFile) runCatching { file.readText(Charsets.UTF_8) }.getOrNull() else null
+        val loaded = if (file.isFile) runCatching { file.readText(Charsets.UTF_8) }.getOrNull() else null
+        if (loaded != null) {
+            putSourceCache(scriptId, loaded)
+        }
+        return loaded
     }
 
     fun readRequire(hash: String): String? {
         val safeHash = sanitizeHash(hash) ?: return null
+        synchronized(textCacheLock) {
+            requireCache[safeHash]?.let { return it }
+        }
         val file = File(requiresDir, "$safeHash.js")
-        return if (file.isFile) runCatching { file.readText(Charsets.UTF_8) }.getOrNull() else null
+        val loaded = if (file.isFile) runCatching { file.readText(Charsets.UTF_8) }.getOrNull() else null
+        if (loaded != null) {
+            putRequireCache(safeHash, loaded)
+        }
+        return loaded
     }
 
     fun saveRequire(content: String): String {
@@ -76,6 +96,7 @@ class UserscriptStore(
         if (!file.isFile) {
             atomicWriteText(file, content)
         }
+        putRequireCache(hash, content)
         return hash
     }
 
@@ -85,6 +106,11 @@ class UserscriptStore(
     ): InstalledUserscript {
         require(isSafeId(entry.id)) { "Invalid script id: ${entry.id}" }
         atomicWriteText(scriptFile(entry.id), source)
+        if (entry.enabled) {
+            putSourceCache(entry.id, source)
+        } else {
+            evictSourceCache(entry.id)
+        }
         val count = loadStorageMap(entry.id).size
         val finalized = entry.copy(storageEntryCount = count)
         synchronized(registryLock) {
@@ -102,16 +128,27 @@ class UserscriptStore(
         scriptId: String,
         enabled: Boolean,
     ): Boolean {
-        synchronized(registryLock) {
-            val current = _scripts.value
-            val idx = current.indexOfFirst { it.id == scriptId }
-            if (idx < 0) return false
-            val next = current.toMutableList()
-            next[idx] = next[idx].copy(enabled = enabled)
-            persistRegistry(next)
-            _scripts.value = next
-            return true
+        val updated =
+            synchronized(registryLock) {
+                val current = _scripts.value
+                val idx = current.indexOfFirst { it.id == scriptId }
+                if (idx < 0) return false
+                val next = current.toMutableList()
+                val nextEntry = next[idx].copy(enabled = enabled)
+                next[idx] = nextEntry
+                persistRegistry(next)
+                _scripts.value = next
+                nextEntry
+            }
+        if (enabled) {
+            scope.launch(ioDispatcher) {
+                readSource(updated.id)
+                updated.cachedRequires.values.distinct().forEach(::readRequire)
+            }
+        } else {
+            evictSourceCache(scriptId)
         }
+        return true
     }
 
     fun removeScript(scriptId: String): Boolean {
@@ -127,6 +164,7 @@ class UserscriptStore(
                 true
             }
         if (removed) {
+            evictSourceCache(scriptId)
             val lock = storageLocks.getOrPut(scriptId) { Any() }
             synchronized(lock) {
                 flushJobs.remove(scriptId)?.cancel()
@@ -160,7 +198,6 @@ class UserscriptStore(
         if (valueBytes > MAX_VALUE_BYTES) return false
 
         val lock = storageLocks.getOrPut(scriptId) { Any() }
-        val newSize: Int
         synchronized(lock) {
             if (getScript(scriptId) == null) return false
             val map = loadStorageMap(scriptId)
@@ -171,9 +208,8 @@ class UserscriptStore(
                 if (totalBytes > MAX_SCRIPT_STORAGE_BYTES) return false
             }
             map[key] = jsonValue
-            newSize = map.size
         }
-        updateStorageCountAsync(scriptId, newSize)
+        // storageEntryCount is batched inside flushScript() to avoid registry churn on bursts.
         scheduleFlush(scriptId)
         return true
     }
@@ -185,7 +221,6 @@ class UserscriptStore(
         if (!isSafeId(scriptId)) return
         val map = loadStorageMap(scriptId)
         if (map.remove(key) != null) {
-            updateStorageCountAsync(scriptId, map.size)
             scheduleFlush(scriptId)
         }
     }
@@ -209,15 +244,18 @@ class UserscriptStore(
 
     fun flushScript(scriptId: String) {
         if (!isSafeId(scriptId)) return
+        val flushedCount: Int
         val lock = storageLocks.getOrPut(scriptId) { Any() }
         synchronized(lock) {
             flushJobs.remove(scriptId)?.cancel()
             if (!dirtyScripts.remove(scriptId)) return
             if (getScript(scriptId) == null) return
             val snapshot = loadStorageMap(scriptId).toMap()
+            flushedCount = snapshot.size
             val encoded = jsonCodec.encodeToString(snapshot)
             atomicWriteText(storageFile(scriptId), encoded)
         }
+        updateStorageCount(scriptId, flushedCount)
     }
 
     fun flushAll() {
@@ -320,13 +358,67 @@ class UserscriptStore(
         flushJobs[scriptId] = job
     }
 
-    private fun updateStorageCountAsync(
+    private fun prewarmEnabledScripts() {
+        val enabled = _scripts.value.filter { it.enabled }
+        if (enabled.isEmpty()) return
+        scope.launch(ioDispatcher) {
+            for (script in enabled) {
+                readSource(script.id)
+                script.cachedRequires.values.distinct().forEach(::readRequire)
+            }
+        }
+    }
+
+    private fun putSourceCache(
         scriptId: String,
-        count: Int,
+        content: String,
     ) {
-        val current = getScript(scriptId) ?: return
-        if (current.storageEntryCount == count) return
-        scope.launch(ioDispatcher) { updateStorageCount(scriptId, count) }
+        val bytes = content.length * 2
+        if (bytes > MAX_TEXT_CACHE_BYTES) return
+        synchronized(textCacheLock) {
+            sourceCache.remove(scriptId)?.let { cachedTextBytes -= it.length * 2 }
+            sourceCache[scriptId] = content
+            cachedTextBytes += bytes
+            trimTextCachesLocked()
+        }
+    }
+
+    private fun evictSourceCache(scriptId: String) {
+        synchronized(textCacheLock) {
+            sourceCache.remove(scriptId)?.let { cachedTextBytes -= it.length * 2 }
+        }
+    }
+
+    private fun putRequireCache(
+        hash: String,
+        content: String,
+    ) {
+        val bytes = content.length * 2
+        if (bytes > MAX_TEXT_CACHE_BYTES) return
+        synchronized(textCacheLock) {
+            requireCache.remove(hash)?.let { cachedTextBytes -= it.length * 2 }
+            requireCache[hash] = content
+            cachedTextBytes += bytes
+            trimTextCachesLocked()
+        }
+    }
+
+    private fun trimTextCachesLocked() {
+        while (cachedTextBytes > MAX_TEXT_CACHE_BYTES && (sourceCache.isNotEmpty() || requireCache.isNotEmpty())) {
+            val reqIt = requireCache.entries.iterator()
+            if (reqIt.hasNext()) {
+                val entry = reqIt.next()
+                cachedTextBytes -= entry.value.length * 2
+                reqIt.remove()
+            } else {
+                val srcIt = sourceCache.entries.iterator()
+                if (srcIt.hasNext()) {
+                    val entry = srcIt.next()
+                    cachedTextBytes -= entry.value.length * 2
+                    srcIt.remove()
+                }
+            }
+        }
     }
 
     private fun updateStorageCount(
@@ -365,6 +457,9 @@ class UserscriptStore(
                 .toSet()
         requiresDir.listFiles()?.forEach { file ->
             if (file.extension == "js" && file.nameWithoutExtension !in referenced) {
+                synchronized(textCacheLock) {
+                    requireCache.remove(file.nameWithoutExtension)?.let { cachedTextBytes -= it.length * 2 }
+                }
                 runCatching { file.delete() }
             }
         }
@@ -381,6 +476,7 @@ class UserscriptStore(
 
     companion object {
         private const val FLUSH_DEBOUNCE_MS = 250L
+        private const val MAX_TEXT_CACHE_BYTES = 12 * 1024 * 1024
         private const val MAX_KEY_LENGTH = 512
         private const val MAX_VALUE_BYTES = 2 * 1024 * 1024
         private const val MAX_SCRIPT_STORAGE_BYTES = 16 * 1024 * 1024

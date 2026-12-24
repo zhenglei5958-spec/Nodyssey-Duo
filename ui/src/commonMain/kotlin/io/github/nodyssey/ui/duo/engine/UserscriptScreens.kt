@@ -1,5 +1,7 @@
 package io.github.nodyssey.ui.duo.engine
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -385,6 +387,7 @@ internal fun UserscriptManagerContent(
                 SuggestedScriptCard(
                     link = link,
                     busy = busy,
+                    modifier = Modifier.animateItem(),
                     onFillAndInstall = { targetUrl ->
                         urlInput = targetUrl
                         installUrl(targetUrl)
@@ -462,6 +465,7 @@ internal fun UserscriptManagerContent(
                     InstalledScriptCard(
                         script = script,
                         busy = busy || checkingUpdates,
+                        modifier = Modifier.animateItem(),
                         onToggleEnabled = { enabled ->
                             scope.launch { backend.setEnabled(script.id, enabled) }
                         },
@@ -715,11 +719,12 @@ private fun InstallSectionCard(
 private fun SuggestedScriptCard(
     link: UserscriptSuggestedLink,
     busy: Boolean,
+    modifier: Modifier = Modifier,
     onFillAndInstall: (String) -> Unit,
     onOpenPage: () -> Unit,
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
     ) {
         Column(
@@ -754,13 +759,16 @@ private fun SuggestedScriptCard(
 private fun InstalledScriptCard(
     script: InstalledUserscript,
     busy: Boolean,
+    modifier: Modifier = Modifier,
     onToggleEnabled: (Boolean) -> Unit,
     onCheckUpdate: () -> Unit,
     onRequestClearStorage: () -> Unit,
     onRequestRemove: () -> Unit,
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .animateContentSize(animationSpec = spring(dampingRatio = 0.92f, stiffness = 560f)),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
         Column(

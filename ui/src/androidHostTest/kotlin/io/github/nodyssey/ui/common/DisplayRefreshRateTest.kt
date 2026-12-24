@@ -28,7 +28,9 @@ class DisplayRefreshRateTest {
         val modes = listOf(RefreshRateMode(1080, 2400, 59.94f), RefreshRateMode(1080, 2400, 119.88f))
         assertEquals(119.88f, requestedRefreshRate(120, 1080, 2400, modes), 0f)
         assertEquals(0f, requestedRefreshRate(90, 1080, 2400, modes), 0f)
-        assertEquals(0f, requestedRefreshRate(0, 1080, 2400, modes), 0f)
+        assertEquals(119.88f, requestedRefreshRate(0, 1080, 2400, modes), 0f)
+        assertEquals(119.88f, maxRefreshRate(1080, 2400, modes), 0f)
+        assertEquals(0f, requestedRefreshRate(-1, 1080, 2400, modes), 0f)
     }
 
     @Test

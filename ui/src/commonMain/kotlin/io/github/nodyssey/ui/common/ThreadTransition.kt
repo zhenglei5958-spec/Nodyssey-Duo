@@ -5,10 +5,11 @@ import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.SharedTransitionDefaults
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -232,10 +233,17 @@ fun Modifier.sharedThreadBoard(
  */
 @Composable
 private fun threadBoundsTransform(): BoundsTransform {
-    val spec = if (LocalThreadBackGestureInProgress.current) {
-        predictiveBackAnimationSpec<Rect>()
-    } else {
-        MaterialTheme.motionScheme.defaultSpatialSpec<Rect>()
+    val gesture = LocalThreadBackGestureInProgress.current
+    val spec = remember(gesture) {
+        if (gesture) {
+            predictiveBackAnimationSpec<Rect>()
+        } else {
+            spring<Rect>(
+                dampingRatio = 0.94f,
+                stiffness = 580f,
+                visibilityThreshold = Rect.VisibilityThreshold,
+            )
+        }
     }
     return remember(spec) { BoundsTransform { _, _ -> spec } }
 }
@@ -244,10 +252,15 @@ private fun threadBoundsTransform(): BoundsTransform {
 private fun threadEffectsSpec(fast: Boolean): FiniteAnimationSpec<Float> {
     val visibility = LocalNavAnimatedContentScope.current.transition
     val gesture = LocalThreadBackGestureInProgress.current
-    val themeSpec = if (fast) MaterialTheme.motionScheme.fastEffectsSpec<Float>() else MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+    val crispSpec = remember(fast) {
+        spring<Float>(
+            dampingRatio = 1f,
+            stiffness = if (fast) 900f else 650f,
+        )
+    }
     // Keep the gesture timeline through completion, rather than switching curves on finger-up.
-    return remember(visibility.currentState, visibility.targetState, themeSpec) {
-        if (gesture) predictiveBackAnimationSpec() else themeSpec
+    return remember(visibility.currentState, visibility.targetState, crispSpec) {
+        if (gesture) predictiveBackAnimationSpec() else crispSpec
     }
 }
 

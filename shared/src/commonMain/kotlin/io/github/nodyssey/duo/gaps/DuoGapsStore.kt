@@ -1,5 +1,6 @@
 package io.github.nodyssey.duo.gaps
 
+import androidx.compose.runtime.Stable
 import io.github.plaza.core.AppClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +33,7 @@ private data class PersistedKeywordRules(
  * Persists JSON snapshots atomically through [DuoKeyValueStore] with debounced background writes
  * and explicit [flush] support for lifecycle shutdown and deterministic tests.
  */
+@Stable
 class DuoGapsStore(
     private val keyValueStore: DuoKeyValueStore,
     blockListSync: DuoBlockListSync = NoOpDuoBlockListSync,

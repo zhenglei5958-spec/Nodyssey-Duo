@@ -1,5 +1,13 @@
 package io.github.nodyssey.ui.duo.gaps
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -28,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import io.github.nodyssey.duo.gaps.DuoRulingRecord
 import io.github.nodyssey.duo.gaps.DuoRulingTone
@@ -51,6 +60,7 @@ import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaSpinner
 import io.github.plaza.designsys.component.TonalTag
+import io.github.plaza.designsys.theme.LocalEinkMode
 import io.github.plaza.designsys.theme.LocalPlazaDarkTheme
 import io.github.plaza.designsys.theme.Spacing
 import org.jetbrains.compose.resources.stringResource
@@ -77,6 +87,8 @@ fun DuoRulingsCard(
     var state by remember(username) { mutableStateOf<RulingsCardState>(RulingsCardState.Loading) }
     var reloadKey by remember(username) { mutableIntStateOf(0) }
     val darkTheme = LocalPlazaDarkTheme.current
+    val eink = LocalEinkMode.current
+    val sizeSpec = if (eink) snap<IntSize>() else spring<IntSize>(dampingRatio = 0.92f, stiffness = 560f)
 
     LaunchedEffect(username, repository, reloadKey, autoLoad) {
         if (!autoLoad && reloadKey == 0) return@LaunchedEffect
@@ -88,7 +100,7 @@ fun DuoRulingsCard(
         }
     }
 
-    LayerCard(modifier = modifier) {
+    LayerCard(modifier = modifier.animateContentSize(animationSpec = sizeSpec)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -121,52 +133,61 @@ fun DuoRulingsCard(
             }
         }
 
-        when (val current = state) {
-            RulingsCardState.Loading -> {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-                    modifier = Modifier.padding(vertical = Spacing.xs),
-                ) {
-                    PlazaSpinner(size = 18.dp, strokeWidth = 2.dp)
+        AnimatedContent(
+            targetState = state,
+            transitionSpec = {
+                val fadeSpec = if (eink) snap<Float>() else spring<Float>(dampingRatio = 0.92f, stiffness = 560f)
+                (fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec)).using(SizeTransform(clip = false) { _, _ -> sizeSpec })
+            },
+            label = "duo-rulings-state",
+        ) { current ->
+            when (current) {
+                RulingsCardState.Loading -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                        modifier = Modifier.padding(vertical = Spacing.xs),
+                    ) {
+                        PlazaSpinner(size = 18.dp, strokeWidth = 2.dp)
+                        Text(
+                            text = stringResource(Res.string.duo_gap_ruling_loading),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                is RulingsCardState.Failed -> {
+                    val label = current.statusCode?.let { code ->
+                        stringResource(Res.string.duo_gap_ruling_error_status, code)
+                    } ?: stringResource(Res.string.duo_gap_ruling_error)
                     Text(
-                        text = stringResource(Res.string.duo_gap_ruling_loading),
+                        text = label,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { reloadKey++ }
+                            .padding(vertical = Spacing.xs),
                     )
                 }
-            }
 
-            is RulingsCardState.Failed -> {
-                val label = current.statusCode?.let { code ->
-                    stringResource(Res.string.duo_gap_ruling_error_status, code)
-                } ?: stringResource(Res.string.duo_gap_ruling_error)
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { reloadKey++ }
-                        .padding(vertical = Spacing.xs),
-                )
-            }
-
-            is RulingsCardState.Loaded -> {
-                if (current.records.isEmpty()) {
-                    Text(
-                        text = stringResource(Res.string.duo_gap_ruling_empty),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = Spacing.xs),
-                    )
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                        current.records.forEachIndexed { index, record ->
-                            if (index > 0) {
-                                LayerDivider(startInset = 0.dp)
+                is RulingsCardState.Loaded -> {
+                    if (current.records.isEmpty()) {
+                        Text(
+                            text = stringResource(Res.string.duo_gap_ruling_empty),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = Spacing.xs),
+                        )
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                            current.records.forEachIndexed { index, record ->
+                                if (index > 0) {
+                                    LayerDivider(startInset = 0.dp)
+                                }
+                                RulingRecordRow(record = record, darkTheme = darkTheme)
                             }
-                            RulingRecordRow(record = record, darkTheme = darkTheme)
                         }
                     }
                 }

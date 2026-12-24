@@ -589,7 +589,7 @@ fun Modifier.glassFrostedBar(
             shape = { RectangleShape },
             effects = {
                 vibrancy()
-                blur(16.dp.toPx())
+                blur(12.dp.toPx())
             },
             highlight = null,
             shadow = null,
@@ -662,7 +662,8 @@ fun Modifier.glassFloatingTopBarScrim(
             shape = { RectangleShape },
             effects = {
                 vibrancy()
-                blur((12.dp * clamped).coerceAtLeast(1.dp).toPx())
+                // Quantize blur radius to whole dp steps so scrolling does not thrash shader kernels.
+                blur(((12f * clamped).toInt().coerceAtLeast(1)).dp.toPx())
             },
             highlight = null,
             shadow = null,
@@ -806,11 +807,12 @@ fun Modifier.glassChromeSurface(
                         GlassSurfaceStyle.Notice -> 20.dp
                     }.toPx(),
                 )
-                if (isRuntimeShaderSupported() && style != GlassSurfaceStyle.Notice) {
-                    val navigation = style == GlassSurfaceStyle.Navigation
+                // Reserve the heavy AGSL lens shader for the primary floating navigation bar;
+                // small pills/FABs keep crisp vibrancy + blur + rim highlight within the 8.3 ms budget.
+                if (isRuntimeShaderSupported() && style == GlassSurfaceStyle.Navigation) {
                     lens(
-                        refractionHeight = (if (navigation) 24.dp else 12.dp).toPx(),
-                        refractionAmount = 24.dp.toPx(),
+                        refractionHeight = 20.dp.toPx(),
+                        refractionAmount = 20.dp.toPx(),
                         depthEffect = true,
                         chromaticAberration = false,
                     )

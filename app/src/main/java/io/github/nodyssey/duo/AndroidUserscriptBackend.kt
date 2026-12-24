@@ -20,6 +20,12 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -73,6 +79,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -499,178 +506,191 @@ class AndroidUserscriptBackend(
             },
         ) { padding ->
             Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-                if (progress in 1..99) {
-                    LinearProgressIndicator(
-                        progress = { progress / 100f },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                val bannerSpec = spring<IntSize>(dampingRatio = 0.94f, stiffness = 580f)
+                AnimatedVisibility(
+                    visible = networkState != WebViewNetworkState.Ready,
+                    enter = expandVertically(animationSpec = bannerSpec) + fadeIn(),
+                    exit = shrinkVertically(animationSpec = bannerSpec) + fadeOut(),
+                ) {
+                    when (networkState) {
+                        WebViewNetworkState.Applying -> {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                            ) {
+                                Text(
+                                    text = stringResource(Res.string.duo_engine_proxy_applying),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                )
+                            }
+                        }
+
+                        WebViewNetworkState.Unavailable -> {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                color = MaterialTheme.colorScheme.errorContainer,
+                            ) {
+                                Text(
+                                    text = stringResource(Res.string.duo_engine_proxy_unavailable),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                )
+                            }
+                        }
+
+                        WebViewNetworkState.Ready -> Unit
+                    }
                 }
 
-                when (networkState) {
-                    WebViewNetworkState.Applying -> {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                        ) {
-                            Text(
-                                text = stringResource(Res.string.duo_engine_proxy_applying),
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                            )
-                        }
-                    }
-
-                    WebViewNetworkState.Unavailable -> {
+                AnimatedVisibility(
+                    visible = errorText != null,
+                    enter = expandVertically(animationSpec = bannerSpec) + fadeIn(),
+                    exit = shrinkVertically(animationSpec = bannerSpec) + fadeOut(),
+                ) {
+                    errorText?.let { err ->
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             color = MaterialTheme.colorScheme.errorContainer,
                         ) {
-                            Text(
-                                text = stringResource(Res.string.duo_engine_proxy_unavailable),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                            )
-                        }
-                    }
-
-                    WebViewNetworkState.Ready -> Unit
-                }
-
-                errorText?.let { err ->
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        color = MaterialTheme.colorScheme.errorContainer,
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = err,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.weight(1f),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            TextButton(
-                                onClick = {
-                                    if (rendererCrashed) {
-                                        errorText = null
-                                        rendererCrashed = false
-                                    } else {
-                                        webViewRef?.reload()
-                                    }
-                                },
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Text(stringResource(Res.string.duo_engine_reload))
+                                Text(
+                                    text = err,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                TextButton(
+                                    onClick = {
+                                        if (rendererCrashed) {
+                                            errorText = null
+                                            rendererCrashed = false
+                                        } else {
+                                            webViewRef?.reload()
+                                        }
+                                    },
+                                ) {
+                                    Text(stringResource(Res.string.duo_engine_reload))
+                                }
                             }
                         }
                     }
                 }
 
-                if (networkState != WebViewNetworkState.Applying && !rendererCrashed) {
-                    AndroidView(
-                        modifier = Modifier.fillMaxSize().weight(1f),
-                        factory = { ctx ->
-                            val webView = WebView(ctx)
-                            webView.apply {
-                                layoutParams =
-                                    ViewGroup.LayoutParams(
-                                        ViewGroup.LayoutParams.MATCH_PARENT,
-                                        ViewGroup.LayoutParams.MATCH_PARENT,
-                                    )
-                                configureForumSettings(this)
-                                CookieManager.getInstance().apply {
-                                    setAcceptCookie(true)
-                                    setAcceptThirdPartyCookies(webView, true)
-                                }
-                                WebViewRequestRoute.hookServiceWorkers()
-                                routeHolder[0]?.release()
-                                val session = WebViewRequestRoute.prepare(this)
-                                routeHolder[0] = session
-
-                                attachJavascriptBridge(this, jsBridge)
-                                webViewClient =
-                                    UserscriptWebViewClient(
-                                        store = store,
-                                        jsBridge = jsBridge,
-                                        routeSession = session,
-                                        onUrlChanged = { updated ->
-                                            urlHolder.set(updated)
-                                            currentUrl = updated
-                                        },
-                                        onOpenExternal = { external -> currentOnOpenExternal(external) },
-                                        onMainFrameError = { err -> errorText = err },
-                                        onRenderProcessGone = { didCrash ->
-                                            routeHolder[0]?.release()
-                                            routeHolder[0] = null
-                                            webViewRef = null
-                                            rendererCrashed = true
-                                            errorText = if (didCrash) "Renderer crashed" else "Renderer stopped"
-                                        },
-                                    )
-                                webChromeClient =
-                                    UserscriptWebChromeClient(
-                                        onProgress = { progress = it },
-                                        onTitle = { pageTitle = it },
-                                        onFileChooser = { req ->
-                                            pendingFileRequest?.callback?.onReceiveValue(null)
-                                            pendingFileRequest = req
-                                            val mimeTypes = normalizeChooserMimeTypes(req.acceptTypes)
-                                            try {
-                                                if (req.allowMultiple) {
-                                                    multiFilePicker.launch(mimeTypes)
-                                                } else {
-                                                    singleFilePicker.launch(mimeTypes)
-                                                }
-                                            } catch (e: Exception) {
-                                                req.callback.onReceiveValue(null)
-                                                pendingFileRequest = null
-                                                if (isDebuggable) {
-                                                    Log.w(TAG, "File chooser unavailable: ${e.message}")
-                                                }
-                                            }
-                                        },
-                                        onCreatePopup = { msg ->
-                                            if (popupTransport != null) {
-                                                false
-                                            } else {
-                                                popupTransport = msg
-                                                true
-                                            }
-                                        },
-                                        onJsDialog = { req -> jsDialog = req },
-                                        onConsoleLog = { lvl, msg ->
-                                            if (isDebuggable) {
-                                                val safe = UserscriptLogRedactor.redact(msg)
-                                                if (lvl == "ERROR") {
-                                                    Log.e(TAG, "[console] $safe")
-                                                } else {
-                                                    Log.d(TAG, "[console] $safe")
-                                                }
-                                            }
-                                        },
-                                    )
-                                setDownloadListener { url, _, _, _, _ ->
-                                    if (url.startsWith("http://", true) || url.startsWith("https://", true)) {
-                                        currentOnOpenExternal(url)
+                Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                    if (networkState != WebViewNetworkState.Applying && !rendererCrashed) {
+                        AndroidView(
+                            modifier = Modifier.fillMaxSize(),
+                            factory = { ctx ->
+                                val webView = WebView(ctx)
+                                webView.apply {
+                                    layoutParams =
+                                        ViewGroup.LayoutParams(
+                                            ViewGroup.LayoutParams.MATCH_PARENT,
+                                            ViewGroup.LayoutParams.MATCH_PARENT,
+                                        )
+                                    configureForumSettings(this)
+                                    CookieManager.getInstance().apply {
+                                        setAcceptCookie(true)
+                                        setAcceptThirdPartyCookies(webView, true)
                                     }
+                                    WebViewRequestRoute.hookServiceWorkers()
+                                    routeHolder[0]?.release()
+                                    val session = WebViewRequestRoute.prepare(this)
+                                    routeHolder[0] = session
+
+                                    attachJavascriptBridge(this, jsBridge)
+                                    webViewClient =
+                                        UserscriptWebViewClient(
+                                            store = store,
+                                            jsBridge = jsBridge,
+                                            routeSession = session,
+                                            onUrlChanged = { updated ->
+                                                urlHolder.set(updated)
+                                                currentUrl = updated
+                                            },
+                                            onOpenExternal = { external -> currentOnOpenExternal(external) },
+                                            onMainFrameError = { err -> errorText = err },
+                                            onRenderProcessGone = { didCrash ->
+                                                routeHolder[0]?.release()
+                                                routeHolder[0] = null
+                                                webViewRef = null
+                                                rendererCrashed = true
+                                                errorText = if (didCrash) "Renderer crashed" else "Renderer stopped"
+                                            },
+                                        )
+                                    webChromeClient =
+                                        UserscriptWebChromeClient(
+                                            onProgress = { progress = it },
+                                            onTitle = { pageTitle = it },
+                                            onFileChooser = { req ->
+                                                pendingFileRequest?.callback?.onReceiveValue(null)
+                                                pendingFileRequest = req
+                                                val mimeTypes = normalizeChooserMimeTypes(req.acceptTypes)
+                                                try {
+                                                    if (req.allowMultiple) {
+                                                        multiFilePicker.launch(mimeTypes)
+                                                    } else {
+                                                        singleFilePicker.launch(mimeTypes)
+                                                    }
+                                                } catch (e: Exception) {
+                                                    req.callback.onReceiveValue(null)
+                                                    pendingFileRequest = null
+                                                    if (isDebuggable) {
+                                                        Log.w(TAG, "File chooser unavailable: ${e.message}")
+                                                    }
+                                                }
+                                            },
+                                            onCreatePopup = { msg ->
+                                                if (popupTransport != null) {
+                                                    false
+                                                } else {
+                                                    popupTransport = msg
+                                                    true
+                                                }
+                                            },
+                                            onJsDialog = { req -> jsDialog = req },
+                                            onConsoleLog = { lvl, msg ->
+                                                if (isDebuggable) {
+                                                    val safe = UserscriptLogRedactor.redact(msg)
+                                                    if (lvl == "ERROR") {
+                                                        Log.e(TAG, "[console] $safe")
+                                                    } else {
+                                                        Log.d(TAG, "[console] $safe")
+                                                    }
+                                                }
+                                            },
+                                        )
+                                    setDownloadListener { url, _, _, _, _ ->
+                                        if (url.startsWith("http://", true) || url.startsWith("https://", true)) {
+                                            currentOnOpenExternal(url)
+                                        }
+                                    }
+                                    webViewRef = this
+                                    loadUrl(currentUrl.ifBlank { initialUrl })
                                 }
-                                webViewRef = this
-                                loadUrl(currentUrl.ifBlank { initialUrl })
-                            }
-                        },
-                        onRelease = { released ->
-                            routeHolder[0]?.release()
-                            routeHolder[0] = null
-                            if (webViewRef === released) webViewRef = null
-                            released.stopLoading()
-                            released.removeJavascriptInterface(UserscriptJsBridge.BRIDGE_NAME)
-                            released.destroy()
-                        },
+                            },
+                            onRelease = { released ->
+                                routeHolder[0]?.release()
+                                routeHolder[0] = null
+                                if (webViewRef === released) webViewRef = null
+                                released.stopLoading()
+                                released.removeJavascriptInterface(UserscriptJsBridge.BRIDGE_NAME)
+                                released.destroy()
+                            },
+                        )
+                    }
+                    // Overlaid progress bar avoids recomposing/resizing the WebView on every tick.
+                    BrowserProgressOverlay(
+                        progressProvider = { progress },
+                        modifier = Modifier.align(Alignment.TopCenter),
                     )
                 }
             }
@@ -731,6 +751,20 @@ class AndroidUserscriptBackend(
             JsPromptAlertDialog(
                 request = dialog,
                 onDismiss = { jsDialog = null },
+            )
+        }
+    }
+
+    @Composable
+    private fun BrowserProgressOverlay(
+        progressProvider: () -> Int,
+        modifier: Modifier = Modifier,
+    ) {
+        val currentProgress = progressProvider()
+        if (currentProgress in 1..99) {
+            LinearProgressIndicator(
+                progress = { currentProgress / 100f },
+                modifier = modifier.fillMaxWidth(),
             )
         }
     }

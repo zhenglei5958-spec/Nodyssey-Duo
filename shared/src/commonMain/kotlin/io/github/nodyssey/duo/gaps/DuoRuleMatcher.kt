@@ -1,8 +1,11 @@
 package io.github.nodyssey.duo.gaps
 
+import androidx.compose.runtime.Immutable
+
 /**
  * Pre-compiled keyword rules ready for fast repeated evaluation during feed/comment rendering.
  */
+@Immutable
 class CompiledDuoRules internal constructor(
     internal val entries: List<CompiledRule>,
 ) {

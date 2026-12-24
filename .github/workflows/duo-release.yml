@@ -103,11 +103,32 @@ jobs:
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-37.1"
           fi
 
+      - name: Cache Robolectric runtime SDK jars
+        if: ${{ github.event_name != 'workflow_dispatch' || !inputs.skip_checks }}
+        uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: robolectric-${{ runner.os }}-
+
+      - name: Configure Robolectric Maven Central mirror (avoid repo1 HTTP 429)
+        if: ${{ github.event_name != 'workflow_dispatch' || !inputs.skip_checks }}
+        shell: bash
+        run: |
+          cat << 'EOF' > "$RUNNER_TEMP/robolectric-mirror.init.gradle"
+          allprojects {
+              tasks.withType(org.gradle.api.tasks.testing.Test).configureEach {
+                  systemProperty 'robolectric.dependency.repo.url', 'https://maven-central.storage-download.googleapis.com/maven2/'
+                  systemProperty 'robolectric.dependency.repo.id', 'google-maven-central'
+              }
+          }
+          EOF
+
       - name: Run quality gates
         if: ${{ github.event_name != 'workflow_dispatch' || !inputs.skip_checks }}
         run: |
           ./gradlew spotlessCheck $GRADLE_ARGS
-          ./gradlew testDebugUnitTest testAndroidHostTest jvmTest $GRADLE_ARGS
+          ./gradlew --init-script "$RUNNER_TEMP/robolectric-mirror.init.gradle" testDebugUnitTest testAndroidHostTest jvmTest $GRADLE_ARGS
           if [ "${{ inputs.low_ram_runner }}" = "true" ]; then ./gradlew --stop; fi
           ./gradlew :app:lintDebug $GRADLE_ARGS
           if [ "${{ inputs.low_ram_runner }}" = "true" ]; then ./gradlew --stop; fi

@@ -201,4 +201,7 @@ private val EVERY_KEY: List<NavKey> =
         ImageViewerKey(urls = listOf("https://example.invalid/a.png", "https://example.invalid/b.png"), index = 1, overConversation = true),
         WebKey(url = "https://www.nodeseek.com/signIn.html", title = "Nodyssey", goal = WebViewGoal.SIGN_IN),
         SignInKey,
+        UserscriptBrowserKey(initialUrl = "https://www.nodeseek.com/"),
+        UserscriptManagerKey,
+        DuoRulesKey,
     )

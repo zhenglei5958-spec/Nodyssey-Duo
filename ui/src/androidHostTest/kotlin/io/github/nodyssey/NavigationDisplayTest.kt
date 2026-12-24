@@ -50,7 +50,15 @@ import androidx.navigationevent.NavigationEventDispatcherOwner
 import androidx.navigationevent.NavigationEventInput
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import io.github.nodyssey.data.settings.PadLayoutMode
+import io.github.nodyssey.ui.common.BACK_BG_SCRIM_ALPHA_FALLBACK
+import io.github.nodyssey.ui.common.BACK_BG_SCRIM_ALPHA_WITH_BLUR
+import io.github.nodyssey.ui.common.BACK_CARD_MAX_BLUR_DP
+import io.github.nodyssey.ui.common.BACK_CARD_MAX_CORNER_DP
+import io.github.nodyssey.ui.common.BACK_CARD_MAX_SHADOW_DP
+import io.github.nodyssey.ui.common.BACK_CARD_MIN_SCALE
 import io.github.nodyssey.ui.common.THREAD_ORIGIN_FEED
+import io.github.nodyssey.ui.common.backgroundSceneStyle
+import io.github.nodyssey.ui.common.foregroundCardStyle
 import io.github.nodyssey.ui.common.sharedThreadAvatar
 import io.github.nodyssey.ui.common.sharedThreadSurface
 import io.github.nodyssey.ui.common.sharedThreadTitle
@@ -62,6 +70,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.shadows.ShadowDialog
+import kotlin.math.abs
 
 @RunWith(RobolectricTestRunner::class)
 class NavigationDisplayTest {
@@ -485,15 +494,87 @@ class NavigationDisplayTest {
         assertEquals(listOf<NavKey>(PostListKey, PostDetailKey(1L)), stack.toList())
     }
 
+    @Test
+    fun `predictive back style math scrubs foreground card and background blur strictly by progress`() {
+        val restFg = foregroundCardStyle(progress = 0f, edgeSign = 1f)
+        assertTrue(restFg.isIdentity)
+
+        val midFg = foregroundCardStyle(progress = 0.4f, edgeSign = 1f)
+        assertEquals(0.952f, midFg.scale, 0.001f)
+        assertEquals(0.032f, midFg.offsetFractionX, 0.001f)
+        assertEquals(24, midFg.cornerHalfDp) // 12.dp
+        assertEquals(BACK_CARD_MAX_SHADOW_DP * 0.4f, midFg.shadowDp, 0.001f)
+        assertEquals(1f, midFg.alpha, 0.001f)
+        assertEquals(0, midFg.blurDp)
+
+        val fullRightFg = foregroundCardStyle(progress = 1f, edgeSign = -1f)
+        assertEquals(BACK_CARD_MIN_SCALE, fullRightFg.scale, 0.001f)
+        assertTrue(fullRightFg.offsetFractionX < 0f)
+        assertEquals((BACK_CARD_MAX_CORNER_DP * 2f).toInt(), fullRightFg.cornerHalfDp)
+
+        val commitMidFg = foregroundCardStyle(
+            progress = 0.7f,
+            edgeSign = 1f,
+            releaseProgress = 0.4f,
+            committingCard = true,
+        )
+        assertEquals(0.5f, commitMidFg.alpha, 0.001f)
+        assertTrue(commitMidFg.offsetFractionX > foregroundCardStyle(0.7f, 1f).offsetFractionX)
+
+        val blurBg = backgroundSceneStyle(progress = 0.5f, blurSupported = true)
+        assertEquals((BACK_CARD_MAX_BLUR_DP * 0.5f).toInt(), blurBg.blurDp)
+        assertEquals(BACK_BG_SCRIM_ALPHA_WITH_BLUR * 0.5f, blurBg.scrimAlpha, 0.001f)
+
+        val fallbackBg = backgroundSceneStyle(progress = 0.5f, blurSupported = false)
+        assertEquals(0, fallbackBg.blurDp)
+        assertEquals(BACK_BG_SCRIM_ALPHA_FALLBACK * 0.5f, fallbackBg.scrimAlpha, 0.001f)
+    }
+
+    @Test
+    fun `holding predictive back at partial progress freezes card and cancelling restores interaction`() {
+        show(shared = true, initiallyPredictive = true)
+        val restingBounds = compose.onNodeWithText("Thread").fetchSemanticsNode().boundsInWindow
+        compose.runOnIdle {
+            input.startAndProgress(NavigationEvent.EDGE_LEFT, progress = 0.4f)
+        }
+        advanceSceneFrames()
+        compose.onNodeWithText("Thread").assertIsDisplayed()
+        val heldBounds = compose.onNodeWithText("Thread").fetchSemanticsNode().boundsInWindow
+        // Advance additional frames while holding the finger still: the card must stay frozen.
+        repeat(8) {
+            compose.mainClock.advanceTimeByFrame()
+            compose.waitForIdle()
+        }
+        val heldAfterWait = compose.onNodeWithText("Thread").fetchSemanticsNode().boundsInWindow
+        assertEquals(2, stack.size)
+        assertTrue(
+            "Expected left-edge back drag to shift the foreground card rightward: rest=$restingBounds held=$heldBounds",
+            heldBounds.left > restingBounds.left,
+        )
+        assertTrue("Expected card bounds to remain stationary while held", abs(heldAfterWait.left - heldBounds.left) < 0.5f)
+        assertTrue("Expected card width to stay frozen while held", abs(heldAfterWait.width - heldBounds.width) < 0.5f)
+
+        compose.runOnIdle { input.cancel() }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        compose.onNodeWithTag("screen").performTouchInput {
+            click(Offset(width * 0.9f, height * 0.7f))
+        }
+        compose.runOnIdle {
+            assertEquals(2, stack.size)
+            assertEquals("Cancelled held back gesture must leave the thread clickable", 1, detailClicks)
+        }
+    }
+
     private class BackInput : NavigationEventInput() {
         fun completeGesture() {
             startAndProgress(NavigationEvent.EDGE_LEFT)
             dispatchOnBackCompleted()
         }
 
-        fun startAndProgress(edge: Int) {
+        fun startAndProgress(edge: Int, progress: Float = 0.6f) {
             dispatchOnBackStarted(NavigationEvent(progress = 0f, swipeEdge = edge))
-            dispatchOnBackProgressed(NavigationEvent(progress = 0.6f, swipeEdge = edge))
+            dispatchOnBackProgressed(NavigationEvent(progress = progress, swipeEdge = edge))
         }
 
         fun cancel() = dispatchOnBackCancelled()

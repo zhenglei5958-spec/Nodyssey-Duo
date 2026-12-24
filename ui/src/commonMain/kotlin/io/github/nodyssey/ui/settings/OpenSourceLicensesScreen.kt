@@ -104,6 +104,24 @@ private val SHIPPED_LIBRARIES =
             sourceUrl = "https://greasyfork.org/scripts/605053",
         ),
         LibraryLicense(
+            key = "motion-bilalgursen-liquid-glass",
+            name = "Liquid Glass Motion Specs (bilalgursen/liquid-glass)",
+            license = "MIT License · Motion parameter inspiration",
+            sourceUrl = "https://github.com/bilalgursen/liquid-glass",
+        ),
+        LibraryLicense(
+            key = "motion-unzoid-liquid-glass",
+            name = "Liquid Glass Tab Motion (unzoid/liquid-glass)",
+            license = "MIT License · Motion parameter inspiration",
+            sourceUrl = "https://github.com/unzoid/liquid-glass",
+        ),
+        LibraryLicense(
+            key = "motion-glass-hq-liquid-glass",
+            name = "Liquid Glass Rubber-Band Spec (Glass-HQ/liquid-glass)",
+            license = "MIT License · Motion parameter inspiration",
+            sourceUrl = "https://github.com/Glass-HQ/liquid-glass",
+        ),
+        LibraryLicense(
             key = "androidx-jetpack-compose",
             name = "AndroidX · Jetpack Compose",
             license = "Apache License 2.0",

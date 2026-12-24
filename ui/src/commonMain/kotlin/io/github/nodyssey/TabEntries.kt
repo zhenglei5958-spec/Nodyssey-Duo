@@ -91,6 +91,14 @@ internal fun EntryProviderScope<NavKey>.tabRootEntries(nav: StackEntryScope) = w
                 reselectRequests = homeReselectRequests(),
                 duoGapsStore = container.duoGapsStore,
                 duoMyRank = duoMyRank,
+                duoHotFeedRepository = container.duoHotFeedRepository,
+                onOpenHotPost = { postId ->
+                    backStack.openFromList(
+                        key,
+                        PostDetailKey(postId),
+                        isListDetailExpanded(),
+                    )
+                },
             )
         }
     }

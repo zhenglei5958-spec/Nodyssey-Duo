@@ -19,10 +19,14 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavMetadataKey
 import androidx.navigation3.runtime.get
@@ -37,6 +41,9 @@ import io.github.nodyssey.ui.common.LocalThreadBackGestureInProgress
 import io.github.nodyssey.ui.common.LocalThreadMatches
 import io.github.nodyssey.ui.common.LocalThreadSharedReturnEnabled
 import io.github.nodyssey.ui.common.LocalThreadTransition
+import io.github.nodyssey.ui.common.ObservePredictiveBackCard
+import io.github.nodyssey.ui.common.PredictiveBackCardState
+import io.github.nodyssey.ui.common.PredictiveBackSceneStrategy
 import io.github.nodyssey.ui.common.ThreadTransitionMatches
 import io.github.nodyssey.ui.common.rememberNavigationBackState
 
@@ -78,6 +85,17 @@ internal fun <T : Any> NodysseyNavDisplay(
         }
     }
     val matches = remember { ThreadTransitionMatches() }
+    val backCard = remember { PredictiveBackCardState() }
+    backCard.enabled = predictiveBack && !eink
+    backCard.isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val wrappedStrategies = remember(sceneStrategies, backCard) {
+        val base = if (sceneStrategies.any { it is SinglePaneSceneStrategy }) {
+            sceneStrategies
+        } else {
+            sceneStrategies + SinglePaneSceneStrategy()
+        }
+        base.map { strategy -> PredictiveBackSceneStrategy(strategy, backCard) }
+    }
     CompositionLocalProvider(
         LocalThreadTransition provides sharedTransitionScope.takeUnless { !sharedThreadTransitions || eink },
         LocalThreadMatches provides matches,
@@ -85,14 +103,29 @@ internal fun <T : Any> NodysseyNavDisplay(
     ) {
         val sceneState = rememberSceneState(
             entries = entries,
-            sceneStrategies = listOf(viewerStrategy) + sceneStrategies,
+            sceneStrategies = listOf(viewerStrategy) + wrappedStrategies,
             sharedTransitionScope = sharedTransitionScope,
             onBack = onBack,
         )
         val closeViewer = entries.lastOrNull()?.metadata?.get(ViewerKey)?.close
-        val backState = rememberNavigationBackState(sceneState, predictiveBack, closeViewer ?: onBack)
+        val backState = rememberNavigationBackState(sceneState, predictiveBack) {
+            if (predictiveBack && !eink) {
+                backCard.markCommitted(hasSharedThreadPair(sceneState.currentScene, matches))
+            }
+            (closeViewer ?: onBack)()
+        }
+        backCard.bind(backState, sceneState)
+        ObservePredictiveBackCard(
+            backCard = backCard,
+            backState = backState,
+            sceneState = sceneState,
+            enabled = predictiveBack && !eink,
+        )
+        val gestureInProgress by remember(backState) {
+            derivedStateOf { backState.transitionState is NavigationEventTransitionState.InProgress }
+        }
         CompositionLocalProvider(
-            LocalThreadBackGestureInProgress provides (backState.transitionState is NavigationEventTransitionState.InProgress),
+            LocalThreadBackGestureInProgress provides gestureInProgress,
         ) {
             NavDisplay(
                 // Page slides stay inside the content pane; shared elements use the outer overlay.
@@ -134,9 +167,10 @@ internal fun <T : Any> NodysseyNavDisplay(
                     if (eink) {
                         SNAP_CONTENT_TRANSFORM
                     } else {
-                        returnPage(direction, predictiveBackAnimationSpec()) {
-                            hasSharedThreadReturn(matches)
-                        }
+                        // Keep both scenes stationary in AnimatedContent while PredictiveBackCardState
+                        // scrubs the shrinking foreground card and blurred background 1:1 with progress.
+                        (EnterTransition.None togetherWith slideOutOfContainer(direction, predictiveBackAnimationSpec()) { 0 })
+                            .apply { targetContentZIndex = -1f }
                     }
                 },
             )
@@ -150,7 +184,7 @@ internal val SNAP_CONTENT_TRANSFORM = EnterTransition.None togetherWith ExitTran
 // NavDisplay seeks animation time during a gesture. MotionScheme's springs move most of the page
 // before half that time, so it outruns the finger. Material has no linear gesture spec; keep this
 // timeline linear until NavDisplay supports mapping gesture progress directly to page displacement.
-internal fun <T> predictiveBackAnimationSpec(): FiniteAnimationSpec<T> = tween(durationMillis = 180, easing = LinearEasing)
+internal fun <T> predictiveBackAnimationSpec(): FiniteAnimationSpec<T> = tween(durationMillis = 240, easing = LinearEasing)
 
 /** Keep page content opaque while the container supplies size-aware, RTL-aware navigation. */
 private fun <T : Any> AnimatedContentTransitionScope<Scene<T>>.slidePage(
@@ -177,4 +211,10 @@ private fun <T : Any> AnimatedContentTransitionScope<Scene<T>>.hasSharedThreadRe
     val thread = initialState.entries.lastOrNull()?.metadata?.get(ThreadReturnKey) ?: return false
     val origin = thread.preview?.origin?.takeIf { it.isNotEmpty() } ?: return false
     return matches.hasMatch(thread.postId, origin)
+}
+
+private fun <T : Any> hasSharedThreadPair(scene: Scene<T>, matches: ThreadTransitionMatches): Boolean {
+    val thread = scene.entries.lastOrNull()?.metadata?.get(ThreadReturnKey) ?: return false
+    val origin = thread.preview?.origin?.takeIf { it.isNotEmpty() } ?: return false
+    return matches.hasMatch(thread.postId, origin) || matches.hasBothEnds(thread.postId, origin)
 }

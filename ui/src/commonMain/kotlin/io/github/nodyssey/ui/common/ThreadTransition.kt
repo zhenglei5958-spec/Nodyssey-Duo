@@ -63,6 +63,9 @@ internal class ThreadTransitionMatches {
 
     fun hasMatch(postId: Long, origin: String): Boolean =
         titles.any { it.key == threadPartKey(ThreadPart.TITLE, postId, origin) && it.isMatchFound }
+
+    fun hasBothEnds(postId: Long, origin: String): Boolean =
+        titles.count { it.key == threadPartKey(ThreadPart.TITLE, postId, origin) } >= 2
 }
 
 /**
@@ -78,10 +81,11 @@ internal fun ThreadSharedTransition(content: @Composable () -> Unit) {
     }
     val visibility = LocalNavAnimatedContentScope.current.transition
     val sharedReturn = LocalThreadSharedReturnEnabled.current
-    val config = remember(visibility, sharedReturn) {
+    val backInProgress = LocalThreadBackGestureInProgress.current
+    val config = remember(visibility, sharedReturn, backInProgress) {
         object : SharedTransitionScope.SharedContentConfig {
             override val SharedTransitionScope.SharedContentState.isEnabled: Boolean
-                get() = sharedReturn || visibility.targetState == EnterExitState.Visible
+                get() = !backInProgress && (sharedReturn || visibility.targetState == EnterExitState.Visible)
 
             override val shouldKeepEnabledForOngoingAnimation: Boolean = false
         }
@@ -156,12 +160,14 @@ fun Modifier.sharedThreadSurface(postId: Long, origin: String?): Modifier {
     val sharedScope = LocalThreadTransition.current ?: return this
     val animatedScope = LocalNavAnimatedContentScope.current
     val matches = LocalThreadMatches.current
+    val backInProgress = LocalThreadBackGestureInProgress.current
     val effectsSpec = threadEffectsSpec(fast = true)
     val exitAlpha by animatedScope.transition.animateFloat(
         transitionSpec = { effectsSpec },
         label = "threadReturnSurface",
     ) { state ->
-        if (state == EnterExitState.PostExit && matches?.hasMatch(postId, origin) == true) 0f else 1f
+        // Keep the departing thread card opaque while dragging so holding still never fades it away.
+        if (!backInProgress && state == EnterExitState.PostExit && matches?.hasMatch(postId, origin) == true) 0f else 1f
     }
     return with(sharedScope) {
         this@sharedThreadSurface.renderInSharedTransitionScopeOverlay(
@@ -259,7 +265,7 @@ private fun threadEffectsSpec(fast: Boolean): FiniteAnimationSpec<Float> {
         )
     }
     // Keep the gesture timeline through completion, rather than switching curves on finger-up.
-    return remember(visibility.currentState, visibility.targetState, crispSpec) {
+    return remember(visibility.currentState, visibility.targetState, gesture, crispSpec) {
         if (gesture) predictiveBackAnimationSpec() else crispSpec
     }
 }

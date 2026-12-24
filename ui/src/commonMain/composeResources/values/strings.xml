@@ -2865,4 +2865,35 @@
     <string name="duo_nav_user_relations_title">Duo 关系与记录</string>
     <string name="duo_nav_score_loading">正在计算参考评分…</string>
     <string name="duo_nav_score_failed">评分资料读取失败</string>
+
+    <!-- Duo Dual Drawers & Hot List -->
+    <string name="duo_drawer_boards_title">板块导航</string>
+    <string name="duo_drawer_boards_count">%1$d 个板块</string>
+    <string name="duo_drawer_sort_label">排序</string>
+    <string name="duo_drawer_sort_last_reply">最新回复</string>
+    <string name="duo_drawer_sort_post_time">最新发布</string>
+    <string name="duo_drawer_parked_header">已收纳（%1$d）</string>
+    <string name="duo_drawer_front_page">综合</string>
+    <string name="duo_drawer_admin_only">管理</string>
+    <string name="duo_drawer_open_boards">打开板块抽屉</string>
+    <string name="duo_drawer_open_hot">打开今日热榜</string>
+
+    <string name="duo_hot_title">今日热榜</string>
+    <string name="duo_hot_subtitle">基于近期公开帖子热度排序</string>
+    <string name="duo_hot_tab_today">24h 热榜</string>
+    <string name="duo_hot_tab_day_latest">日帖讨论</string>
+    <string name="duo_hot_tab_week">周帖排行</string>
+    <string name="duo_hot_loading">正在计算热度榜单…</string>
+    <string name="duo_hot_empty">该时间窗暂无热门帖子</string>
+    <string name="duo_hot_error">热榜加载失败，点击重试</string>
+    <string name="duo_hot_partial_banner">部分分页加载失败，当前为已获取帖子排行</string>
+    <string name="duo_hot_unavailable">热榜数据源未就绪</string>
+    <string name="duo_hot_age_minutes">%1$d分钟前</string>
+    <string name="duo_hot_age_hours">%1$d小时前</string>
+    <string name="duo_hot_age_days">%1$d天前</string>
+    <string name="duo_hot_age_just_now">刚刚</string>
+    <string name="duo_hot_rank_label">#%1$d</string>
+    <string name="duo_hot_score_label">热度 %1$s</string>
+    <string name="duo_hot_meta_replies">%1$d 回</string>
+    <string name="duo_hot_meta_views">%1$d 阅</string>
 </resources>

@@ -51,6 +51,7 @@ import io.github.nodyssey.data.update.AppUpdateRepository
 import io.github.nodyssey.duo.gaps.DuoAccountMetricsInput
 import io.github.nodyssey.duo.gaps.DuoGapsStore
 import io.github.nodyssey.duo.gaps.DuoRulingsRepository
+import io.github.nodyssey.duo.hot.DuoHotFeedRepository
 import io.github.nodyssey.ui.duo.engine.UserscriptBrowserHost
 import io.github.nodyssey.userscript.UserscriptBackend
 import io.github.plaza.core.AppClock
@@ -242,4 +243,7 @@ interface AppContainer {
     val duoRulingsRepository: DuoRulingsRepository? get() = null
     val duoGapsStore: DuoGapsStore? get() = null
     val duoScoreFetcher: (suspend (Long) -> DuoAccountMetricsInput?)? get() = null
+
+    /** Clean-room client-side hot-list ranker (`today` / `day` / `week`). */
+    val duoHotFeedRepository: DuoHotFeedRepository? get() = null
 }

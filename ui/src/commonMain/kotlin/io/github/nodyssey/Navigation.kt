@@ -1267,7 +1267,7 @@ internal fun stackScopedEntryProvider(
         metadata = entry.metadata + paneMetadataOf(key, destination) + metadata {
             put(TabDestinationKey, destination)
             if (key is PostDetailKey) put(ThreadReturnKey, key)
-            if (key is WebKey) put(WebPageKey, true)
+            if (key is WebKey || key is UserscriptBrowserKey) put(WebPageKey, true)
             if (key is ImageViewerKey) {
                 // Bind dismissal to this entry's tab, not the tab active when the display was composed.
                 put(ViewerKey, ViewerPresentation(key.dialogProperties) { backStack.closeViewer(key) })
@@ -1293,7 +1293,7 @@ internal fun stackScopedEntryProvider(
 
 private data object TabDestinationKey : NavMetadataKey<TopLevelDestination>
 
-private data object WebPageKey : NavMetadataKey<Boolean>
+internal data object WebPageKey : NavMetadataKey<Boolean>
 
 /** Peer destinations switch in place; predictive back retains its separate gesture spec. */
 private fun AnimatedContentTransitionScope<Scene<*>>.isTabSwitch(): Boolean {

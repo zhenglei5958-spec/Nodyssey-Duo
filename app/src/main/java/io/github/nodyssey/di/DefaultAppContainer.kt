@@ -151,6 +151,8 @@ import io.github.nodyssey.duo.gaps.DuoHttpFetcher
 import io.github.nodyssey.duo.gaps.DuoHttpResult
 import io.github.nodyssey.duo.gaps.DuoKeyValueStore
 import io.github.nodyssey.duo.gaps.DuoRulingsRepository
+import io.github.nodyssey.duo.hot.DuoHotFeedRepository
+import io.github.nodyssey.model.FeedSort
 import io.github.nodyssey.notifications.AndroidLotteryPlatform
 import io.github.nodyssey.notifications.lotteryDataStore
 import io.github.nodyssey.platform.AndroidAccountCookies
@@ -1281,6 +1283,17 @@ class DefaultAppContainer(
             )
             DuoAccountScorer.parseAccountInfoJson(raw)
         }.getOrNull()
+    }
+
+    override val duoHotFeedRepository: DuoHotFeedRepository by lazy {
+        DuoHotFeedRepository(
+            pageFetcher = DuoHotFeedRepository.fromSummaries(clock = clock) { page ->
+                runCatchingExceptCancellation {
+                    remotePosts.loadList(categorySlug = null, page = page, sort = FeedSort.LAST_REPLY).posts
+                }
+            },
+            clock = clock,
+        )
     }
 
     private companion object {

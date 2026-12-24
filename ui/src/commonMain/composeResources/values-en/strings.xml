@@ -2568,4 +2568,35 @@
     <string name="duo_nav_user_relations_title">Duo Relations &amp; Records</string>
     <string name="duo_nav_score_loading">Loading reference score…</string>
     <string name="duo_nav_score_failed">Could not load score details</string>
+
+    <!-- Duo Dual Drawers & Hot List -->
+    <string name="duo_drawer_boards_title">Boards</string>
+    <string name="duo_drawer_boards_count">%1$d boards</string>
+    <string name="duo_drawer_sort_label">Sort</string>
+    <string name="duo_drawer_sort_last_reply">Latest reply</string>
+    <string name="duo_drawer_sort_post_time">Newest post</string>
+    <string name="duo_drawer_parked_header">Parked (%1$d)</string>
+    <string name="duo_drawer_front_page">All</string>
+    <string name="duo_drawer_admin_only">Admin</string>
+    <string name="duo_drawer_open_boards">Open boards drawer</string>
+    <string name="duo_drawer_open_hot">Open hot list</string>
+
+    <string name="duo_hot_title">Hot List</string>
+    <string name="duo_hot_subtitle">Ranked from recent public threads</string>
+    <string name="duo_hot_tab_today">24h Hot</string>
+    <string name="duo_hot_tab_day_latest">Day Active</string>
+    <string name="duo_hot_tab_week">7d Top</string>
+    <string name="duo_hot_loading">Ranking hot threads…</string>
+    <string name="duo_hot_empty">No trending threads in this window</string>
+    <string name="duo_hot_error">Failed to load hot list, tap to retry</string>
+    <string name="duo_hot_partial_banner">Some pages failed to load; showing partial ranking</string>
+    <string name="duo_hot_unavailable">Hot list source unavailable</string>
+    <string name="duo_hot_age_minutes">%1$dm ago</string>
+    <string name="duo_hot_age_hours">%1$dh ago</string>
+    <string name="duo_hot_age_days">%1$dd ago</string>
+    <string name="duo_hot_age_just_now">Just now</string>
+    <string name="duo_hot_rank_label">#%1$d</string>
+    <string name="duo_hot_score_label">Score %1$s</string>
+    <string name="duo_hot_meta_replies">%1$d replies</string>
+    <string name="duo_hot_meta_views">%1$d views</string>
 </resources>

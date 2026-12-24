@@ -121,6 +121,7 @@ import io.github.nodyssey.duo.gaps.DuoRelationSnapshot
 import io.github.nodyssey.duo.gaps.DuoRuleMatcher
 import io.github.nodyssey.duo.gaps.DuoRuleScope
 import io.github.nodyssey.duo.gaps.DuoTextRange
+import io.github.nodyssey.duo.hot.DuoHotFeedRepository
 import io.github.nodyssey.model.FeedSort
 import io.github.nodyssey.model.PostSummary
 import io.github.nodyssey.ui.common.BoardTag
@@ -174,6 +175,10 @@ import io.github.nodyssey.ui.common.snackbarDuration
 import io.github.nodyssey.ui.common.webViewUrl
 import io.github.nodyssey.ui.common.withoutBottom
 import io.github.nodyssey.ui.duo.DuoAuthorRelationBadges
+import io.github.nodyssey.ui.duo.drawers.DuoBoardIndicatorPill
+import io.github.nodyssey.ui.duo.drawers.DuoHomeDualDrawerHost
+import io.github.nodyssey.ui.duo.drawers.DuoHotListButton
+import io.github.nodyssey.ui.duo.drawers.rememberDuoHomeDrawerState
 import io.github.nodyssey.ui.duo.gaps.DuoBlacklistFoldBar
 import io.github.nodyssey.ui.duo.gaps.DuoKeywordFoldBar
 import io.github.nodyssey.ui.duo.gaps.buildDuoHighlightedText
@@ -187,6 +192,7 @@ import io.github.nodyssey.ui.resources.action_scroll_to_top
 import io.github.nodyssey.ui.resources.action_sort
 import io.github.nodyssey.ui.resources.action_switch_site
 import io.github.nodyssey.ui.resources.action_view_latest_in_web
+import io.github.nodyssey.ui.resources.duo_drawer_front_page
 import io.github.nodyssey.ui.resources.feed_page_size_note
 import io.github.nodyssey.ui.resources.home_search_hint
 import io.github.nodyssey.ui.resources.page_jump_newest
@@ -268,6 +274,8 @@ fun PostListRoute(
     reselectRequests: Int = 0,
     duoGapsStore: DuoGapsStore? = null,
     duoMyRank: Int? = null,
+    duoHotFeedRepository: DuoHotFeedRepository? = null,
+    onOpenHotPost: (Long) -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     PostListScreen(
@@ -296,6 +304,8 @@ fun PostListRoute(
         reselectRequests = reselectRequests,
         duoGapsStore = duoGapsStore,
         duoMyRank = duoMyRank,
+        duoHotFeedRepository = duoHotFeedRepository,
+        onOpenHotPost = onOpenHotPost,
     )
 }
 
@@ -355,8 +365,14 @@ fun PostListScreen(
     reselectRequests: Int = 0,
     duoGapsStore: DuoGapsStore? = null,
     duoMyRank: Int? = null,
+    duoHotFeedRepository: DuoHotFeedRepository? = null,
+    onOpenHotPost: (Long) -> Unit = {},
 ) {
     LaunchedEffect(duoGapsStore) { duoGapsStore?.load() }
+    val useDualDrawers = duoHotFeedRepository != null
+    val drawerState = rememberDuoHomeDrawerState()
+    val eink = LocalEinkMode.current
+    var pendingDrawerBoardSlug by remember { mutableStateOf<String?>(null) }
     /*
      * 左右滑动切换板块.
      *
@@ -400,6 +416,14 @@ fun PostListScreen(
     val currentBoards by rememberUpdatedState(boards)
     val currentSlug by rememberUpdatedState(state.categorySlug)
     val currentOnBoardClick by rememberUpdatedState(onBoardClick)
+    val currentOnArrangementChange by rememberUpdatedState(onArrangementChange)
+    LaunchedEffect(boards, pendingDrawerBoardSlug) {
+        val target = pendingDrawerBoardSlug ?: return@LaunchedEffect
+        if (boards.any { it.slug == target }) {
+            pendingDrawerBoardSlug = null
+            currentOnBoardClick(target)
+        }
+    }
     LaunchedEffect(pagerState) {
         pagerState.collectPagesAtRest { page ->
             // Coming to rest where the selection already is says nothing — that is every first
@@ -792,174 +816,235 @@ fun PostListScreen(
     val slotState = remember { mutableStateOf(state) }
     SideEffect { slotState.value = state }
     val currentState by slotState
-    TabScaffold(
-        modifier = modifier,
-        snackbarHost = {
-            ReportOverlayBottomClearance(targetBottomBarClearance + Spacing.lg + controlsHeight)
-            CompositionLocalProvider(LocalLiquidGlassBackdrop provides feedBackdrop) {
-                PlazaSnackbarHost(
-                    snackbarHostState,
-                    // Scaffold already lifts this above its FAB. With a page rail, that FAB lives in
-                    // the content instead, so only this path needs the floating navigation clearance.
-                    modifier = Modifier.bottomPadding { if (showPageBar) bottomBarClearance() else 0.dp },
-                )
-            }
-        },
-        topBar = { wide ->
-            Column {
-                HomeHeader(
-                    sort = currentState.sort,
-                    onSortChange = onSortChange,
-                    onSearch = onSearch,
-                    account = currentState.account,
-                    onAccountClick = onAccountClick,
-                    scrollBehavior = topBarScrollBehavior,
-                    wide = wide,
-                )
-                BoardStrip(
-                    boards = currentState.boards,
-                    parkedBoards = currentState.parkedBoards,
-                    selectedSlug = currentState.categorySlug,
-                    // The pill follows the finger: the page the pager is heading for, which moves on
-                    // once a drag has gone a short way towards it (the pager's positional threshold,
-                    // not halfway) and is the destination at once for a tap. The selection itself
-                    // only lands when the swipe settles — see above — and the strip waiting for it
-                    // lit the new pill a beat after the page had arrived. 综合 is a page whose slug
-                    // is null, so only a page that does not exist falls back to the selection.
-                    highlightedSlug =
-                    if (pagerState.targetPage in currentState.boards.indices) {
-                        currentState.boards[pagerState.targetPage].slug
-                    } else {
-                        currentState.categorySlug
-                    },
-                    onBoardClick = onBoardClick,
-                    onArrangementChange = onArrangementChange,
-                )
-            }
-        },
-        floatingActionButton = {
-            // With 翻页栏 on, 发帖 moves *into* the toolbar's own FAB slot rather than standing beside
-            // it — two floating things in the same corner is what Material's slot exists to prevent,
-            // and it is the arrangement the thread already ships with its 回复 button.
-            if (!showPageBar) {
-                val layers = LocalPlazaLayers.current
-                val motionScheme = MaterialTheme.motionScheme
-                val gap = if (layers.frostedGlass) Spacing.sm else Spacing.xs
-                val drawsLiveGlass = feedBackdrop != null
-                val slideOffset = with(LocalDensity.current) { gap.roundToPx() }
-                CompositionLocalProvider(LocalLiquidGlassBackdrop provides feedBackdrop) {
-                    // Wrap spacing outside PlazaExtendedFab (whose modifier reaches both the glass
-                    // button and inner ExtendedFloatingActionButton), following the animated bar clearance.
-                    Column(
-                        modifier = Modifier.bottomPadding(bottomBarClearance).then(measureControls),
-                        horizontalAlignment = Alignment.End,
-                        verticalArrangement = Arrangement.spacedBy(gap),
-                    ) {
-                        // Fade and size transitions crop the live glass shadow to the button's bounds.
-                        AnimatedVisibility(
-                            visible = navigationBarHidden && scrolledFromTop && posts.itemCount > 0,
-                            enter = if (drawsLiveGlass) {
-                                slideInVertically(motionScheme.fastSpatialSpec()) { slideOffset }
-                            } else {
-                                expandVertically(motionScheme.fastSpatialSpec(), Alignment.Bottom) +
-                                    fadeIn(motionScheme.defaultEffectsSpec())
-                            },
-                            exit = if (drawsLiveGlass) {
-                                ExitTransition.None
-                            } else {
-                                shrinkVertically(motionScheme.fastSpatialSpec(), Alignment.Bottom) +
-                                    fadeOut(motionScheme.fastEffectsSpec())
-                            },
-                        ) {
-                            CollapsedRailActionButton(action = collapsedRefreshAction)
+    val drawerHost: @Composable (@Composable () -> Unit) -> Unit =
+        if (useDualDrawers) {
+            { body ->
+                DuoHomeDualDrawerHost(
+                    state = drawerState,
+                    boards = state.boards,
+                    parkedBoards = state.parkedBoards,
+                    selectedBoardSlug = state.categorySlug,
+                    sort = state.sort,
+                    onSelectBoard = { slug ->
+                        if (slug != null && state.parkedBoards.any { it.slug == slug }) {
+                            val enabledSlugs = state.boards.mapNotNull { it.slug }
+                            val remainingParked = state.parkedBoards.mapNotNull { it.slug }.filterNot { it == slug }
+                            pendingDrawerBoardSlug = slug
+                            currentOnArrangementChange(enabledSlugs + slug + remainingParked, remainingParked.toSet())
+                        } else {
+                            pendingDrawerBoardSlug = null
+                            onBoardClick(slug)
                         }
-                        // Follow the same sticky direction state as the navigation bar. Stopping cannot
-                        // briefly flip this value, so the built-in extended-FAB animation gets one stable
-                        // target.
-                        PlazaExtendedFab(
-                            text = stringResource(Res.string.action_create_post),
-                            icon = Icons.Default.Edit,
-                            nativeSymbol = "square.and.pencil",
-                            onClick = onCreatePost,
-                            expanded = !navigationBarHidden,
+                    },
+                    onSelectSort = onSortChange,
+                    hotFeedRepository = duoHotFeedRepository,
+                    onOpenPost = onOpenHotPost,
+                    modifier = modifier,
+                    content = body,
+                )
+            }
+        } else {
+            { body -> body() }
+        }
+    drawerHost {
+        TabScaffold(
+            modifier = if (useDualDrawers) Modifier.fillMaxSize() else modifier,
+            snackbarHost = {
+                ReportOverlayBottomClearance(targetBottomBarClearance + Spacing.lg + controlsHeight)
+                CompositionLocalProvider(LocalLiquidGlassBackdrop provides feedBackdrop) {
+                    PlazaSnackbarHost(
+                        snackbarHostState,
+                        // Scaffold already lifts this above its FAB. With a page rail, that FAB lives in
+                        // the content instead, so only this path needs the floating navigation clearance.
+                        modifier = Modifier.bottomPadding { if (showPageBar) bottomBarClearance() else 0.dp },
+                    )
+                }
+            },
+            topBar = { wide ->
+                Column {
+                    HomeHeader(
+                        sort = currentState.sort,
+                        onSortChange = onSortChange,
+                        onSearch = onSearch,
+                        account = currentState.account,
+                        onAccountClick = onAccountClick,
+                        scrollBehavior = topBarScrollBehavior,
+                        wide = wide,
+                    )
+                    if (useDualDrawers) {
+                        val currentBoardTitle =
+                            currentState.boards.firstOrNull { it.slug == currentState.categorySlug }?.title
+                                ?: stringResource(Res.string.duo_drawer_front_page)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = Spacing.md, vertical = Spacing.xs),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                        ) {
+                            Box(
+                                modifier = Modifier.weight(1f),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                DuoBoardIndicatorPill(
+                                    boardName = currentBoardTitle,
+                                    onClick = { scope.launch { drawerState.openLeft(eink = eink) } },
+                                )
+                            }
+                            DuoHotListButton(
+                                onClick = { scope.launch { drawerState.openRight(eink = eink) } },
+                            )
+                        }
+                    } else {
+                        BoardStrip(
+                            boards = currentState.boards,
+                            parkedBoards = currentState.parkedBoards,
+                            selectedSlug = currentState.categorySlug,
+                            // The pill follows the finger: the page the pager is heading for, which moves on
+                            // once a drag has gone a short way towards it (the pager's positional threshold,
+                            // not halfway) and is the destination at once for a tap. The selection itself
+                            // only lands when the swipe settles — see above — and the strip waiting for it
+                            // lit the new pill a beat after the page had arrived. 综合 is a page whose slug
+                            // is null, so only a page that does not exist falls back to the selection.
+                            highlightedSlug =
+                            if (pagerState.targetPage in currentState.boards.indices) {
+                                currentState.boards[pagerState.targetPage].slug
+                            } else {
+                                currentState.categorySlug
+                            },
+                            onBoardClick = onBoardClick,
+                            onArrangementChange = onArrangementChange,
                         )
                     }
                 }
-            }
-        },
-    ) { padding, wide ->
-        // The list runs on under the bottom bar and takes the bar's height as content padding — see
-        // [withoutBottom].
-        // Scaffold publishes all edges together, even when only the collapsing header changes.
-        val safeBottomInset by remember(padding) { derivedStateOf { padding.calculateBottomPadding() } }
-        val bottomInset = safeBottomInset + floatingBottomBarHeight
-        Box(
-            Modifier
-                .padding(padding.withoutBottom())
-                .fillMaxSize(),
-        ) {
-            HorizontalPager(
-                state = pagerState,
-                // Keyed by board, so parking one or dragging it up the strip moves its page with it
-                // rather than handing its rows to whichever board inherited the index.
-                key = { index -> boards.getOrNull(index)?.slug ?: FRONT_PAGE_KEY },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .liquidGlassBackdropSource(feedBackdrop),
-            ) { index ->
-                val board = boards.getOrNull(index) ?: return@HorizontalPager
-                val boardPosts = postsFor(board.slug)
-                BoardFeed(
-                    board = board,
-                    sort = state.sort,
-                    posts = boardPosts,
-                    listState = feedStates.listState(board.slug, state.sort),
-                    refreshCoordinator = refreshCoordinator(board.slug, state.sort, boardPosts.itemSnapshotList),
-                    onPostClick = onPostClick,
-                    // Pager prefetch can compose the same post in neighbouring boards. Only the
-                    // settled page may pair with the thread; hidden rows must not claim its keys.
-                    sharedWithThread = LocalThreadTransition.current != null && index == pagerState.settledPage && !pagerState.isScrollInProgress,
-                    onSignInClick = onSignInClick,
-                    onRecoverInBrowser = onRecoverInBrowser,
-                    onOpenBrowser = onOpenBrowser,
-                    onBrowseElsewhere = { onBoardClick(null) },
-                    navigationBarScrollConnection = navigationBarScrollConnection,
-                    topBarScrollBehavior = topBarScrollBehavior,
-                    bottomInset = bottomInset,
-                    duoGapsStore = duoGapsStore,
-                    duoMyRank = duoMyRank,
-                )
-            }
-
-            if (showPageBar) {
-                CompositionLocalProvider(LocalLiquidGlassBackdrop provides feedBackdrop) {
-                    FeedPageBar(
-                        // The same sticky direction state the FAB follows, rather than a second nested
-                        // scroll connection of the toolbar's own: two of them reading the same gesture
-                        // would disagree at the threshold and the bar would collapse out of step with
-                        // the navigation bar it sits above.
-                        expanded = !navigationBarHidden || showPageSheet,
-                        page = visiblePage,
-                        totalPages = state.totalPages,
-                        canScrollToTop = scrolledFromTop || state.startPage > FIRST_PAGE,
-                        onScrollToTop = {
-                            scope.launch {
-                                // A window opened at a later page has no page-one rows to scroll to.
-                                if (state.startPage > FIRST_PAGE) onGoToPage(FIRST_PAGE)
-                                scrollToTop()
+            },
+            floatingActionButton = {
+                // With 翻页栏 on, 发帖 moves *into* the toolbar's own FAB slot rather than standing beside
+                // it — two floating things in the same corner is what Material's slot exists to prevent,
+                // and it is the arrangement the thread already ships with its 回复 button.
+                if (!showPageBar) {
+                    val layers = LocalPlazaLayers.current
+                    val motionScheme = MaterialTheme.motionScheme
+                    val gap = if (layers.frostedGlass) Spacing.sm else Spacing.xs
+                    val drawsLiveGlass = feedBackdrop != null
+                    val slideOffset = with(LocalDensity.current) { gap.roundToPx() }
+                    CompositionLocalProvider(LocalLiquidGlassBackdrop provides feedBackdrop) {
+                        // Wrap spacing outside PlazaExtendedFab (whose modifier reaches both the glass
+                        // button and inner ExtendedFloatingActionButton), following the animated bar clearance.
+                        Column(
+                            modifier = Modifier.bottomPadding(bottomBarClearance).then(measureControls),
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(gap),
+                        ) {
+                            // Fade and size transitions crop the live glass shadow to the button's bounds.
+                            AnimatedVisibility(
+                                visible = navigationBarHidden && scrolledFromTop && posts.itemCount > 0,
+                                enter = if (drawsLiveGlass) {
+                                    slideInVertically(motionScheme.fastSpatialSpec()) { slideOffset }
+                                } else {
+                                    expandVertically(motionScheme.fastSpatialSpec(), Alignment.Bottom) +
+                                        fadeIn(motionScheme.defaultEffectsSpec())
+                                },
+                                exit = if (drawsLiveGlass) {
+                                    ExitTransition.None
+                                } else {
+                                    shrinkVertically(motionScheme.fastSpatialSpec(), Alignment.Bottom) +
+                                        fadeOut(motionScheme.fastEffectsSpec())
+                                },
+                            ) {
+                                CollapsedRailActionButton(action = collapsedRefreshAction)
                             }
-                        },
-                        onNext = { goToPage((visiblePage + 1).coerceAtMost(state.totalPages)) },
-                        onPageClick = { showPageSheet = true },
-                        collapsedAction = collapsedRefreshAction,
-                        onCreatePost = onCreatePost,
-                        preferHorizontal = wide || LocalIosPad.current,
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .bottomPadding { safeBottomInset + bottomBarClearance() }
-                            .padding(Spacing.lg)
-                            .then(measureControls),
+                            // Follow the same sticky direction state as the navigation bar. Stopping cannot
+                            // briefly flip this value, so the built-in extended-FAB animation gets one stable
+                            // target.
+                            PlazaExtendedFab(
+                                text = stringResource(Res.string.action_create_post),
+                                icon = Icons.Default.Edit,
+                                nativeSymbol = "square.and.pencil",
+                                onClick = onCreatePost,
+                                expanded = !navigationBarHidden,
+                            )
+                        }
+                    }
+                }
+            },
+        ) { padding, wide ->
+            // The list runs on under the bottom bar and takes the bar's height as content padding — see
+            // [withoutBottom].
+            // Scaffold publishes all edges together, even when only the collapsing header changes.
+            val safeBottomInset by remember(padding) { derivedStateOf { padding.calculateBottomPadding() } }
+            val bottomInset = safeBottomInset + floatingBottomBarHeight
+            Box(
+                Modifier
+                    .padding(padding.withoutBottom())
+                    .fillMaxSize(),
+            ) {
+                HorizontalPager(
+                    state = pagerState,
+                    // Disable horizontal pager swipes when dual drawers are active so leftward/rightward
+                    // drags open the drawers cleanly while keeping each board's list state and paging cache.
+                    userScrollEnabled = !useDualDrawers,
+                    // Keyed by board, so parking one or dragging it up the strip moves its page with it
+                    // rather than handing its rows to whichever board inherited the index.
+                    key = { index -> boards.getOrNull(index)?.slug ?: FRONT_PAGE_KEY },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .liquidGlassBackdropSource(feedBackdrop),
+                ) { index ->
+                    val board = boards.getOrNull(index) ?: return@HorizontalPager
+                    val boardPosts = postsFor(board.slug)
+                    BoardFeed(
+                        board = board,
+                        sort = state.sort,
+                        posts = boardPosts,
+                        listState = feedStates.listState(board.slug, state.sort),
+                        refreshCoordinator = refreshCoordinator(board.slug, state.sort, boardPosts.itemSnapshotList),
+                        onPostClick = onPostClick,
+                        // Pager prefetch can compose the same post in neighbouring boards. Only the
+                        // settled page may pair with the thread; hidden rows must not claim its keys.
+                        sharedWithThread = LocalThreadTransition.current != null && index == pagerState.settledPage && !pagerState.isScrollInProgress,
+                        onSignInClick = onSignInClick,
+                        onRecoverInBrowser = onRecoverInBrowser,
+                        onOpenBrowser = onOpenBrowser,
+                        onBrowseElsewhere = { onBoardClick(null) },
+                        navigationBarScrollConnection = navigationBarScrollConnection,
+                        topBarScrollBehavior = topBarScrollBehavior,
+                        bottomInset = bottomInset,
+                        duoGapsStore = duoGapsStore,
+                        duoMyRank = duoMyRank,
                     )
+                }
+
+                if (showPageBar) {
+                    CompositionLocalProvider(LocalLiquidGlassBackdrop provides feedBackdrop) {
+                        FeedPageBar(
+                            // The same sticky direction state the FAB follows, rather than a second nested
+                            // scroll connection of the toolbar's own: two of them reading the same gesture
+                            // would disagree at the threshold and the bar would collapse out of step with
+                            // the navigation bar it sits above.
+                            expanded = !navigationBarHidden || showPageSheet,
+                            page = visiblePage,
+                            totalPages = state.totalPages,
+                            canScrollToTop = scrolledFromTop || state.startPage > FIRST_PAGE,
+                            onScrollToTop = {
+                                scope.launch {
+                                    // A window opened at a later page has no page-one rows to scroll to.
+                                    if (state.startPage > FIRST_PAGE) onGoToPage(FIRST_PAGE)
+                                    scrollToTop()
+                                }
+                            },
+                            onNext = { goToPage((visiblePage + 1).coerceAtMost(state.totalPages)) },
+                            onPageClick = { showPageSheet = true },
+                            collapsedAction = collapsedRefreshAction,
+                            onCreatePost = onCreatePost,
+                            preferHorizontal = wide || LocalIosPad.current,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .bottomPadding { safeBottomInset + bottomBarClearance() }
+                                .padding(Spacing.lg)
+                                .then(measureControls),
+                        )
+                    }
                 }
             }
         }

@@ -61,6 +61,9 @@ internal fun EntryProviderScope<NavKey>.settingsEntries(nav: StackEntryScope) = 
             onOpenAbout = { backStack.add(AboutAppKey) },
             onOpenLicenses = { backStack.add(OpenSourceLicensesKey) },
             onOpenBlockKeywords = { backStack.add(AccountBlockListKey(titles = true)) },
+            onOpenDuoBrowser = if (container.userscriptBrowserHost != null) ({ backStack.add(UserscriptBrowserKey()) }) else null,
+            onOpenDuoManager = if (container.userscriptBackend != null) ({ backStack.add(UserscriptManagerKey) }) else null,
+            onOpenDuoRules = if (container.duoGapsStore != null) ({ backStack.add(DuoRulesKey) }) else null,
         )
     }
 

@@ -9,6 +9,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   rust:
+    if: github.repository == 'weishiair/nodyssey'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

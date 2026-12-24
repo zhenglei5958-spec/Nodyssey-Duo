@@ -1,0 +1,276 @@
+name: Duo Release APK
+
+on:
+  push:
+    tags: ['v*-duo', 'duo-v*']
+  workflow_dispatch:
+    inputs:
+      skip_checks:
+        description: Skip spotless/unit/lint for fast APK build (~4-6 min warm)
+        type: boolean
+        default: false
+      low_ram_runner:
+        description: Tune JVM heap (-Xmx3072m --max-workers=2) for 7 GB private runners
+        type: boolean
+        default: false
+      publish_release:
+        description: Create/update a GitHub Release when tag_name is provided (v*-duo or duo-v*)
+        type: boolean
+        default: false
+      tag_name:
+        description: Optional release tag name for manual publish (e.g. v1.4.3-duo)
+        type: string
+        default: ''
+
+concurrency:
+  group: duo-release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      EXPECTED_APP_ID_PREFIX: 'io.github.nodyssey.duo'
+      GRADLE_OPTS: ${{ inputs.low_ram_runner && '-Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=1536m -Dfile.encoding=UTF-8"' || '' }}
+      GRADLE_ARGS: ${{ inputs.low_ram_runner && '--max-workers=2' || '' }}
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Check repository license hygiene (no bundled proprietary scripts)
+        shell: bash
+        run: |
+          hits=$(git ls-files | grep -iE 'nodeseek-duo|layui' || true)
+          if [ -n "$hits" ]; then
+            echo "$hits"
+            echo "::error::Proprietary script or Layui bundle detected in repo. Remove to preserve GPL-3.0 compliance." >&2
+            exit 1
+          fi
+          js_hits=$(git ls-files '*.js' | xargs -r grep -liE 'All rights reserved|用蚊香买榄菊|RocAtlas/nodeseek-duo' || true)
+          if [ -n "$js_hits" ]; then
+            echo "$js_hits"
+            echo "::error::Proprietary userscript content detected in tracked *.js file(s)." >&2
+            exit 1
+          fi
+          echo "Repository license hygiene check passed."
+
+      - name: Resolve version and tag metadata
+        id: meta
+        shell: bash
+        run: |
+          version_name=$(sed -n 's/^nodyssey\.versionName=//p' gradle.properties | head -1)
+          version_code=$(sed -n 's/^nodyssey\.versionCode=//p' gradle.properties | head -1)
+          if [ -z "$version_name" ] || [ -z "$version_code" ]; then
+            echo "::error::Missing nodyssey.versionName or nodyssey.versionCode in gradle.properties." >&2
+            exit 1
+          fi
+          if [ "${{ github.event_name }}" = "push" ]; then
+            tag="${GITHUB_REF_NAME}"
+            is_tag=true
+          else
+            tag="${{ github.event.inputs.tag_name }}"
+            is_tag=false
+          fi
+          echo "version_name=$version_name" >> "$GITHUB_OUTPUT"
+          echo "version_code=$version_code" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "is_tag=$is_tag" >> "$GITHUB_OUTPUT"
+          echo "Building Nodyssey Duo $version_name (code $version_code), tag='$tag', is_tag=$is_tag"
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # Pinned to v5 (MIT license, enhanced caching on Node 24) to match upstream ci.yml.
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-read-only: true
+
+      - name: Ensure Android SDK 37.1 is available
+        shell: bash
+        run: |
+          if [ ! -d "$ANDROID_HOME/platforms/android-37.1" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-37.1"
+          fi
+
+      - name: Run quality gates
+        if: ${{ github.event_name != 'workflow_dispatch' || !inputs.skip_checks }}
+        run: |
+          ./gradlew spotlessCheck $GRADLE_ARGS
+          ./gradlew testDebugUnitTest testAndroidHostTest jvmTest $GRADLE_ARGS
+          if [ "${{ inputs.low_ram_runner }}" = "true" ]; then ./gradlew --stop; fi
+          ./gradlew :app:lintDebug $GRADLE_ARGS
+          if [ "${{ inputs.low_ram_runner }}" = "true" ]; then ./gradlew --stop; fi
+
+      - name: Configure signing mode (persistent keystore vs zero-secret devRelease fallback)
+        id: signing
+        shell: bash
+        env:
+          KS_B64: ${{ secrets.DUO_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.DUO_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.DUO_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.DUO_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
+            printf '%s' "$KS_B64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/duo-release.jks"
+            echo "mode=release" >> "$GITHUB_OUTPUT"
+            echo "Persistent keystore detected: building signed release APK."
+          else
+            echo "mode=devRelease" >> "$GITHUB_OUTPUT"
+            echo "::warning::DUO_KEYSTORE_* secrets not all configured; falling back to debug-signed devRelease APK. Ephemeral runner debug keys change every run, so you must uninstall before upgrading."
+          fi
+
+      - name: Build signed release APK
+        if: steps.signing.outputs.mode == 'release'
+        env:
+          NODYSSEY_KEYSTORE_FILE: ${{ runner.temp }}/duo-release.jks
+          NODYSSEY_KEYSTORE_PASSWORD: ${{ secrets.DUO_KEYSTORE_PASSWORD }}
+          NODYSSEY_KEY_ALIAS: ${{ secrets.DUO_KEY_ALIAS }}
+          NODYSSEY_KEY_PASSWORD: ${{ secrets.DUO_KEY_PASSWORD }}
+        run: ./gradlew :app:assembleRelease $GRADLE_ARGS
+
+      - name: Build zero-secret debug-signed devRelease APK
+        if: steps.signing.outputs.mode == 'devRelease'
+        run: ./gradlew :app:assembleDevRelease $GRADLE_ARGS
+
+      - name: Verify APK identity, ABIs, license hygiene, signing and stage artifacts
+        id: stage
+        shell: bash
+        run: |
+          mode="${{ steps.signing.outputs.mode }}"
+          if [ "$mode" = "release" ]; then
+            src="app/build/outputs/apk/release/app-release.apk"
+            mapping="app/build/outputs/mapping/release/mapping.txt"
+          else
+            src="app/build/outputs/apk/devRelease/app-devRelease.apk"
+            mapping="app/build/outputs/mapping/devRelease/mapping.txt"
+          fi
+          test -f "$src"
+
+          tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          "$tools/aapt2" dump badging "$src" > "$RUNNER_TEMP/badging.txt"
+          head -n 5 "$RUNNER_TEMP/badging.txt"
+
+          pkg=$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" "$RUNNER_TEMP/badging.txt" | head -1)
+          echo "Packaged applicationId: $pkg"
+          if [[ "$pkg" != "${EXPECTED_APP_ID_PREFIX}"* ]]; then
+            echo "::error::Expected applicationId starting with ${EXPECTED_APP_ID_PREFIX}, got '${pkg}'." >&2
+            exit 1
+          fi
+          if [ "$pkg" = "io.github.nodyssey" ] || [ "$pkg" = "io.github.nodyssey.debug" ]; then
+            echo "::error::APK collides with upstream Nodyssey applicationId (${pkg})!" >&2
+            exit 1
+          fi
+          if grep -q 'application-debuggable' "$RUNNER_TEMP/badging.txt"; then
+            echo "::error::Packaged APK must not be debuggable." >&2
+            exit 1
+          fi
+
+          # Verify ARM universal ABIs (arm64-v8a + armeabi-v7a) and exclude x86/x86_64 bloat.
+          # Use `unzip -Z1` + here-string (`<<<`) to avoid archive-header false hits and SIGPIPE under `pipefail`.
+          apk_list=$(unzip -Z1 "$src")
+          grep -q '^lib/arm64-v8a/' <<< "$apk_list" || { echo "::error::Missing arm64-v8a native libraries." >&2; exit 1; }
+          grep -q '^lib/armeabi-v7a/' <<< "$apk_list" || { echo "::error::Missing armeabi-v7a native libraries." >&2; exit 1; }
+          if grep -qE '^lib/(x86|x86_64)/' <<< "$apk_list"; then
+            echo "::error::Unexpected x86/x86_64 native libraries found in ARM release APK." >&2
+            exit 1
+          fi
+
+          # Verify no proprietary userscript or Layui bundle leaked into APK assets.
+          apk_bad=$(grep -iE 'nodeseek-duo|layui' <<< "$apk_list" || true)
+          if [ -n "$apk_bad" ]; then
+            echo "$apk_bad"
+            echo "::error::Proprietary script or Layui bundle detected inside APK." >&2
+            exit 1
+          fi
+
+          # Verify LeakCanary is absent from both manifest and R8 mapping.
+          "$tools/aapt2" dump xmltree "$src" --file AndroidManifest.xml > "$RUNNER_TEMP/manifest.txt"
+          # Also guard against `devRelease` accidentally pulling debug-only LeakCanary.
+          if grep -iEq 'leakcanary|LeakActivity' "$RUNNER_TEMP/manifest.txt"; then
+            echo "::error::LeakCanary components leaked into APK manifest." >&2
+            exit 1
+          fi
+          if [ -f "$mapping" ] && grep -Eq '^(leakcanary|shark)\.' "$mapping"; then
+            echo "::error::LeakCanary classes leaked into R8 mapping." >&2
+            exit 1
+          fi
+
+          "$tools/apksigner" verify --print-certs "$src"
+
+          ver="${{ steps.meta.outputs.version_name }}"
+          suffix=""
+          if [ "$mode" = "devRelease" ]; then suffix="-devsigned"; fi
+          out_apk="nodyssey-duo-${ver}${suffix}.apk"
+          mkdir -p dist
+          cp "$src" "dist/$out_apk"
+          if [ -f "$mapping" ]; then cp "$mapping" "dist/mapping-${ver}.txt"; fi
+          (cd dist && sha256sum "$out_apk" > SHA256SUMS.txt)
+          ls -lh dist/
+
+          echo "pkg=$pkg" >> "$GITHUB_OUTPUT"
+          echo "out_apk=$out_apk" >> "$GITHUB_OUTPUT"
+          echo "apk_path=dist/$out_apk" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### Nodyssey Duo \`${ver}\` (\`${mode}\`)"
+            echo "- **APK**: \`${out_apk}\`"
+            echo "- **applicationId**: \`${pkg}\`"
+            echo "- **ABIs**: \`arm64-v8a\`, \`armeabi-v7a\`"
+            echo "- **SHA-256**: \`$(cat dist/SHA256SUMS.txt)\`"
+            if [ "$mode" = "devRelease" ]; then
+              echo ""
+              echo "> **签名提示**：当前未配置 \`DUO_KEYSTORE_*\` Secrets，已回退为 Runner 临时调试密钥签名。下次 CI 重新构建后签名指纹会变化，在 Android 手机上覆盖安装会提示「签名不一致」，需先卸载旧版（会清空数据）；配置 4 个 Secrets 后即可无缝覆盖升级。"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: nodyssey-duo-${{ steps.meta.outputs.version_name }}-${{ steps.signing.outputs.mode }}
+          path: dist/
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: (steps.meta.outputs.is_tag == 'true' || inputs.publish_release)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag="${{ steps.meta.outputs.tag }}"
+          mode="${{ steps.signing.outputs.mode }}"
+          if ! printf '%s' "$tag" | grep -qE '^(v.+-duo|duo-v.+)$'; then
+            echo "::warning::Skipping GitHub Release because tag '${tag}' is empty or does not match v*-duo / duo-v*."
+            exit 0
+          fi
+          {
+            echo "Nodyssey Duo ${{ steps.meta.outputs.version_name }} (build mode: \`${mode}\`, package: \`${{ steps.stage.outputs.pkg }}\`, ABIs: \`arm64-v8a\`, \`armeabi-v7a\`)."
+            echo
+            echo "- Based on \`weishiair/nodyssey\` (GPL-3.0). No third-party proprietary userscripts are bundled."
+            if [ "$mode" = "devRelease" ]; then
+              echo "- **注意**：本包使用临时调试密钥签名（未配置 \`DUO_KEYSTORE_*\` Secrets）。跨次构建可能无法直接覆盖升级，如需保留数据无缝升级请配置个人签名密钥。"
+            fi
+          } > "$RUNNER_TEMP/duo-release-notes.md"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "${{ steps.stage.outputs.apk_path }}" dist/SHA256SUMS.txt --clobber
+          else
+            gh release create "$tag" \
+              --title "Nodyssey Duo $tag" \
+              --notes-file "$RUNNER_TEMP/duo-release-notes.md" \
+              "${{ steps.stage.outputs.apk_path }}" \
+              dist/SHA256SUMS.txt
+          fi
+
+      - name: Stop Gradle
+        if: always()
+        run: ./gradlew --stop

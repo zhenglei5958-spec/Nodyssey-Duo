@@ -151,7 +151,9 @@ open class NodysseyApp :
         // outlive the caller means doing it against an environment that may already be gone.
         val updates = container.appUpdateRepository
         applicationScope.launch {
-            if (container.settingsRepository.settings.first().updateCheckOnLaunch) {
+            if (io.github.nodyssey.core.NodysseyRelease.AUTO_UPDATE_ENABLED &&
+                container.settingsRepository.settings.first().updateCheckOnLaunch
+            ) {
                 updates.checkOnLaunch()
             }
         }

@@ -40,6 +40,13 @@ import io.github.nodyssey.ui.common.rememberFileSizeLabel
 import io.github.nodyssey.ui.postdetail.accountBadgeStyleInForce
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.doh_paused_for_proxy
+import io.github.nodyssey.ui.resources.duo_engine_browser_title
+import io.github.nodyssey.ui.resources.duo_engine_manager_title
+import io.github.nodyssey.ui.resources.duo_gap_rules_title
+import io.github.nodyssey.ui.resources.duo_nav_browser_subtitle
+import io.github.nodyssey.ui.resources.duo_nav_manager_subtitle
+import io.github.nodyssey.ui.resources.duo_nav_rules_subtitle
+import io.github.nodyssey.ui.resources.duo_nav_section
 import io.github.nodyssey.ui.resources.imagehost_connected
 import io.github.nodyssey.ui.resources.imagehost_not_connected
 import io.github.nodyssey.ui.resources.imagehost_title
@@ -196,6 +203,9 @@ fun SettingsRoute(
     onOpenLicenses: () -> Unit,
     onOpenBlockKeywords: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenDuoBrowser: (() -> Unit)? = null,
+    onOpenDuoManager: (() -> Unit)? = null,
+    onOpenDuoRules: (() -> Unit)? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val attendanceConfig by viewModel.attendanceConfig.collectAsStateWithLifecycle()
@@ -256,6 +266,9 @@ fun SettingsRoute(
         onOpenAbout = onOpenAbout,
         onOpenLicenses = onOpenLicenses,
         onOpenBlockKeywords = onOpenBlockKeywords,
+        onOpenDuoBrowser = onOpenDuoBrowser,
+        onOpenDuoManager = onOpenDuoManager,
+        onOpenDuoRules = onOpenDuoRules,
         modifier = modifier,
     )
 }
@@ -292,6 +305,9 @@ fun SettingsScreen(
     onOpenAbout: () -> Unit = {},
     onOpenLicenses: () -> Unit = {},
     onOpenBlockKeywords: () -> Unit = {},
+    onOpenDuoBrowser: (() -> Unit)? = null,
+    onOpenDuoManager: (() -> Unit)? = null,
+    onOpenDuoRules: (() -> Unit)? = null,
     onAppLanguageChange: (AppLanguage) -> Unit = {},
     onEinkModeChange: (Boolean) -> Unit = {},
     supportedRefreshRates: Set<Int>? = null,
@@ -752,20 +768,64 @@ fun SettingsScreen(
             )
         },
     )
+    val duoSection = if (onOpenDuoBrowser != null || onOpenDuoManager != null || onOpenDuoRules != null) {
+        SettingsSection(
+            key = "duo",
+            header = stringResource(Res.string.duo_nav_section),
+            items = buildList {
+                onOpenDuoBrowser?.let { open ->
+                    add(
+                        SettingsItem.Link(
+                            key = "duo-browser",
+                            title = stringResource(Res.string.duo_engine_browser_title),
+                            description = stringResource(Res.string.duo_nav_browser_subtitle),
+                            onClick = open,
+                            icon = PlazaIcons.Public,
+                        ),
+                    )
+                }
+                onOpenDuoManager?.let { open ->
+                    add(
+                        SettingsItem.Link(
+                            key = "duo-manager",
+                            title = stringResource(Res.string.duo_engine_manager_title),
+                            description = stringResource(Res.string.duo_nav_manager_subtitle),
+                            onClick = open,
+                            icon = PlazaIcons.Code,
+                        ),
+                    )
+                }
+                onOpenDuoRules?.let { open ->
+                    add(
+                        SettingsItem.Link(
+                            key = "duo-rules",
+                            title = stringResource(Res.string.duo_gap_rules_title),
+                            description = stringResource(Res.string.duo_nav_rules_subtitle),
+                            onClick = open,
+                            icon = PlazaIcons.Shield,
+                        ),
+                    )
+                }
+            },
+        )
+    } else {
+        null
+    }
     val page = SettingsPage(
         title = stringResource(Res.string.settings_title),
-        sections = listOf(
-            SettingsSection(key = "appearance", header = stringResource(Res.string.settings_appearance), items = appearance),
-            SettingsSection(key = "lists", header = stringResource(Res.string.settings_section_lists), items = lists),
-            SettingsSection(key = "thread", header = stringResource(Res.string.settings_section_thread), items = thread),
-            SettingsSection(key = "interaction", header = stringResource(Res.string.settings_section_interaction), items = interaction),
-            SettingsSection(key = "compose", header = stringResource(Res.string.settings_section_compose), items = compose),
-            SettingsSection(key = "storage", header = stringResource(Res.string.settings_section_storage), items = storage),
-            autoAttendanceSection(attendanceConfig, attendanceState, onAutoAttendanceEnabledChange, onAutoAttendanceModeChange),
-            notifications,
-            network,
-            about,
-        ),
+        sections = buildList {
+            add(SettingsSection(key = "appearance", header = stringResource(Res.string.settings_appearance), items = appearance))
+            add(SettingsSection(key = "lists", header = stringResource(Res.string.settings_section_lists), items = lists))
+            add(SettingsSection(key = "thread", header = stringResource(Res.string.settings_section_thread), items = thread))
+            add(SettingsSection(key = "interaction", header = stringResource(Res.string.settings_section_interaction), items = interaction))
+            add(SettingsSection(key = "compose", header = stringResource(Res.string.settings_section_compose), items = compose))
+            add(SettingsSection(key = "storage", header = stringResource(Res.string.settings_section_storage), items = storage))
+            add(autoAttendanceSection(attendanceConfig, attendanceState, onAutoAttendanceEnabledChange, onAutoAttendanceModeChange))
+            add(notifications)
+            add(network)
+            duoSection?.let(::add)
+            add(about)
+        },
         showRowIconsOnIos = true,
     )
     SettingsPageScreen(page = page, onBack = onBack, modifier = modifier)

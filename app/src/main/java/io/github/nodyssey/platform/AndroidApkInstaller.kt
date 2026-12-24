@@ -140,7 +140,7 @@ class ApkInstallResultReceiver : BroadcastReceiver() {
     }
 
     companion object {
-        const val ACTION_INSTALL_STATUS = "io.github.nodyssey.INSTALL_STATUS"
+        const val ACTION_INSTALL_STATUS = "io.github.nodyssey.duo.INSTALL_STATUS"
 
         /**
          * `PackageInstaller.STATUS_*` in the vocabulary the update repository speaks.

@@ -29,7 +29,7 @@ class OpenSourceLicensesScreenTest {
             }
         }
 
-        composeRule.onNodeWithText("Nodyssey Air").performScrollTo().performClick()
+        composeRule.onNodeWithText("Nodyssey Duo").performScrollTo().performClick()
         composeRule.onNodeWithText("OkHttp").performScrollTo().performClick()
         composeRule.onNodeWithText("Ksoup").performScrollTo().performClick()
 

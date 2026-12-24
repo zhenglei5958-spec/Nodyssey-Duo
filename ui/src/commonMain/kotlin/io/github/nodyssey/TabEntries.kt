@@ -1,6 +1,7 @@
 package io.github.nodyssey
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.referentialEqualityPolicy
@@ -48,6 +49,15 @@ internal fun EntryProviderScope<NavKey>.tabRootEntries(nav: StackEntryScope) = w
             viewModel(factory = PostListViewModel.factory(container))
         val selectedPostId =
             if (isListDetailExpanded()) (backStack.detailBeside(key) as? PostDetailKey)?.postId else null
+        var duoMyRank by remember { mutableStateOf<Int?>(null) }
+        val profileSignedIn by container.sessionRepository.state.collectAsStateWithLifecycle()
+        LaunchedEffect(profileSignedIn.isSignedIn) {
+            duoMyRank = if (profileSignedIn.isSignedIn) {
+                runCatching { container.profileRepository.profile().rank }.getOrNull()
+            } else {
+                null
+            }
+        }
         CompositionLocalProvider(LocalSelectedPostId provides selectedPostId) {
             PostListRoute(
                 viewModel = viewModel,
@@ -79,6 +89,8 @@ internal fun EntryProviderScope<NavKey>.tabRootEntries(nav: StackEntryScope) = w
                     if (!isListDetailExpanded()) onTabBarHiddenByScroll(hidden)
                 },
                 reselectRequests = homeReselectRequests(),
+                duoGapsStore = container.duoGapsStore,
+                duoMyRank = duoMyRank,
             )
         }
     }

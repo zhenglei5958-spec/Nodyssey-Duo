@@ -21,7 +21,7 @@
     xmlns:tools="http://schemas.android.com/tools"
     tools:locale="zh">
     <!-- A name, so it reads the same in every language and has nothing to translate. -->
-    <string name="app_name" translatable="false">Nodyssey Air</string>
+    <string name="app_name" translatable="false">Nodyssey Duo</string>
     <string name="notifications_interactions">互动</string>
     <string name="notifications_messages">私信</string>
     <string name="notifications_mail">邮箱</string>
@@ -54,7 +54,7 @@
       快捷方式的短标签放得下约 10 个字符，长标签约 25 个。
     -->
     <string name="share_to_composer">发新帖</string>
-    <string name="process_text_search">在 NodeSeek 搜索</string>
+    <string name="process_text_search">在 NodeSeek 搜索 (Duo)</string>
     <string name="shortcut_search">搜索</string>
     <string name="shortcut_search_long">搜索帖子和用户</string>
     <string name="shortcut_compose">发帖</string>

@@ -431,3 +431,15 @@ data class WebKey(
     val title: String,
     val goal: WebViewGoal,
 ) : NavKey
+
+/** Built-in Android userscript browser running user-installed scripts via `GM_*` bridge. */
+@Serializable
+data class UserscriptBrowserKey(val initialUrl: String? = null) : NavKey
+
+/** Userscript Manager (install from URL/file/paste, toggle, update, clear storage, backup). */
+@Serializable
+data object UserscriptManagerKey : NavKey
+
+/** Clean-room Duo native rules & relations manager (keywords, low-level hide, friends/blacklist). */
+@Serializable
+data object DuoRulesKey : NavKey

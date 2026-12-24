@@ -1,48 +1,51 @@
 package io.github.nodyssey.core
 
+import io.github.nodyssey.data.update.AppUpdateRepository
+import io.github.plaza.core.update.AppRelease
+import io.github.plaza.core.update.AppUpdateState
+import io.github.plaza.core.update.InstallOutcome
+import io.github.plaza.core.update.ReleaseNote
+import io.github.plaza.core.update.UpdateCheck
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
 /**
- * Where *this app* publishes its own builds — not something about the forum it reads.
+ * Release metadata for Nodyssey Duo.
  *
- * Kept apart from [NodeSeekSite] for that reason, and out of `:core` because where an app publishes
- * is a fact about that app — `:core` is copied into https://github.com/5151561/plaza, which
- * publishes somewhere else entirely. This fork publishes its signed Android builds on its own releases page.
+ * Upstream Air auto-updates (`weishiair/nodyssey`) are disabled by default so Duo never prompts to
+ * install an upstream Air APK over itself. Point [REPOSITORY] and [UPDATES_BASE_URL] at your own
+ * fork release channel and flip [AUTO_UPDATE_ENABLED] to enable in-app updates.
  */
 object NodysseyRelease {
+    const val AUTO_UPDATE_ENABLED = false
     const val REPOSITORY = "weishiair/nodyssey"
-
-    /**
-     * What this app's APK is called on a release, so the update check downloads that file and not
-     * some other attachment on the same release.
-     *
-     * `GitHubReleaseSource` requires this because `releases/latest` answers for a *repository*: when
-     * two apps publish to one, the newest release can easily be the other one's. That is not the case
-     * here today — the bbs1org client moved to https://github.com/5151561/plaza — but the parameter
-     * has no default, and naming the asset is worth doing anyway: a release also carries a mapping
-     * file and a checksum, and `.apk` alone is not specific enough.
-     *
-     * `build-ech-update-manifests.py` validates this fork's signed APK names before publishing updates.
-     */
-    const val ASSET_NAME_PREFIX = "nodyssey-"
-
-    /** The releases page, for the "打不开就自己去下载" escape hatch on 关于. */
+    const val ASSET_NAME_PREFIX = "nodyssey-duo-"
     const val RELEASES_URL = "https://github.com/$REPOSITORY/releases"
-
-    /**
-     * Where the update manifests live: the `updates` branch, served by GitHub Pages.
-     *
-     * A branch of this repository rather than the API or a release asset. `releases/latest/download/`
-     * would have served the stable channel with no extra machinery, but it points at the newest
-     * *non-prerelease* by definition, so the dev channel would have needed somewhere else anyway — and
-     * two channels reachable the same way is worth more than saving a branch.
-     *
-     * Pages rather than `raw.githubusercontent.com`, which serves the same branch and was the first
-     * choice: raw applies its own per-address throttle, and on the proxy exit this app was tested
-     * behind it answers 429 to everyone sharing that address — the same failure the GitHub API was
-     * abandoned for, one host over. `<user>.github.io` is the Pages CDN and answered in under a second
-     * on that same connection. **Pages has to stay enabled for the `updates` branch in the repository
-     * settings**; with it off these files 404 and the app says so rather than reporting 已是最新.
-     *
-     * `.github/workflows/ech-updates.yml` writes the three files; `UpdateManifestSource` reads them.
-     */
     const val UPDATES_BASE_URL = "https://weishiair.github.io/nodyssey/"
+}
+
+/** No-op update repository while [NodysseyRelease.AUTO_UPDATE_ENABLED] is false. */
+object DisabledAppUpdateRepository : AppUpdateRepository {
+    override val state: StateFlow<AppUpdateState> =
+        MutableStateFlow(AppUpdateState(check = UpdateCheck.UpToDate)).asStateFlow()
+
+    override val launchReminder: StateFlow<AppRelease?> =
+        MutableStateFlow<AppRelease?>(null).asStateFlow()
+
+    override fun check(force: Boolean) = Unit
+
+    override fun checkOnLaunch() = Unit
+
+    override fun acceptLaunchReminder() = Unit
+
+    override fun postponeLaunchReminder() = Unit
+
+    override fun download() = Unit
+
+    override fun cancelDownload() = Unit
+
+    override suspend fun releaseNotes(force: Boolean): List<ReleaseNote> = emptyList()
+
+    override fun onInstallOutcome(outcome: InstallOutcome) = Unit
 }

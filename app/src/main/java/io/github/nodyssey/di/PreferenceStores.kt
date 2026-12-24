@@ -114,6 +114,19 @@ internal val Context.imageHostDataStore: DataStore<Preferences> by preferencesDa
 
 internal val Context.mailDataStore: DataStore<Preferences> by preferencesDataStore(name = "seek-mail")
 
+private val Context.nodeSeekDuoGapsDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "duo-gaps",
+)
+
+private val Context.deepFloodDuoGapsDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "duo-gaps-deepflood",
+)
+
+internal fun Context.duoGapsDataStore(site: Site): DataStore<Preferences> = when (site) {
+    Site.NODESEEK -> nodeSeekDuoGapsDataStore
+    Site.DEEPFLOOD -> deepFloodDuoGapsDataStore
+}
+
 /**
  * Where the NodeImage key lived when nodeimage.com was the only host the app could talk to.
  *

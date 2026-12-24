@@ -155,6 +155,8 @@ internal fun EntryProviderScope<NavKey>.threadEntries(nav: StackEntryScope) = wi
                 }
             },
             shareImage = rememberShareImage(container.dispatchers),
+            duoGapsStore = container.duoGapsStore,
+            duoRulingsRepository = container.duoRulingsRepository,
         )
     }
 

@@ -8,6 +8,7 @@ import androidx.navigation3.runtime.EntryProviderScope
 import androidx.navigation3.runtime.NavKey
 import io.github.nodyssey.core.NodeSeekSite
 import io.github.nodyssey.data.SpacePost
+import io.github.nodyssey.duo.gaps.DuoAccountMetricsInput
 import io.github.nodyssey.ui.assets.AssetsRoute
 import io.github.nodyssey.ui.assets.AssetsViewModel
 import io.github.nodyssey.ui.assets.CreditRoute
@@ -18,6 +19,7 @@ import io.github.nodyssey.ui.bookmarks.BookmarksRoute
 import io.github.nodyssey.ui.bookmarks.BookmarksViewModel
 import io.github.nodyssey.ui.common.THREAD_ORIGIN_MY_TOPICS
 import io.github.nodyssey.ui.common.spaceOrigin
+import io.github.nodyssey.ui.duo.DuoUserSpacePanel
 import io.github.nodyssey.ui.history.ReadHistoryRoute
 import io.github.nodyssey.ui.history.ReadHistoryViewModel
 import io.github.nodyssey.ui.login.WebViewGoal
@@ -73,6 +75,28 @@ internal fun EntryProviderScope<NavKey>.spaceEntries(nav: StackEntryScope) = wit
             onLinkClick = openContentUrl,
             onSignIn = { backStack.add(SignInKey) },
             onVerify = { backStack.add(WebKey(it, siteTitle, WebViewGoal.CHALLENGE)) },
+            duoHeaderExtras = if (container.duoRulingsRepository != null || container.duoGapsStore != null || container.duoScoreFetcher != null) {
+                { spaceState ->
+                    DuoUserSpacePanel(
+                        uid = spaceState.uid,
+                        username = spaceState.name,
+                        isSelf = spaceState.isSelf,
+                        fallbackMetrics = DuoAccountMetricsInput(
+                            daysFallback = spaceState.joinedDays?.toDouble(),
+                            level = spaceState.level,
+                            legs = spaceState.chickenCount,
+                            stars = null,
+                            posts = spaceState.topicCount,
+                            comments = spaceState.commentCount,
+                        ),
+                        scoreFetcher = container.duoScoreFetcher,
+                        rulingsRepository = container.duoRulingsRepository,
+                        gapsStore = container.duoGapsStore,
+                    )
+                }
+            } else {
+                null
+            },
         )
     }
 

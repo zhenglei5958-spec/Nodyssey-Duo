@@ -1,11 +1,15 @@
 package io.github.nodyssey
 
+import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation3.runtime.EntryProviderScope
 import androidx.navigation3.runtime.NavKey
 import io.github.nodyssey.core.NodeSeekSite
 import io.github.nodyssey.ui.compare.ReportCompareRoute
 import io.github.nodyssey.ui.compare.ReportCompareViewModel
+import io.github.nodyssey.ui.duo.engine.UserscriptBrowserScreen
+import io.github.nodyssey.ui.duo.engine.UserscriptManagerScreen
+import io.github.nodyssey.ui.duo.gaps.DuoRulesScreen
 import io.github.nodyssey.ui.login.WebViewGoal
 import io.github.nodyssey.ui.lottery.LotteryRoute
 import io.github.nodyssey.ui.lottery.LotteryViewModel
@@ -54,7 +58,40 @@ internal fun EntryProviderScope<NavKey>.toolsEntries(nav: StackEntryScope) = wit
             onMail = { backStack.add(MailInboxKey) },
             onVpsCalculator = if (container.vpsCalculatorRepository != null) ({ backStack.add(VpsCalculatorKey) }) else null,
             onProbe = if (container.probeRepository != null) ({ backStack.add(ServerProbeKey) }) else null,
+            onDuoBrowser = if (container.userscriptBrowserHost != null) ({ backStack.add(UserscriptBrowserKey()) }) else null,
+            onDuoManager = if (container.userscriptBackend != null) ({ backStack.add(UserscriptManagerKey) }) else null,
+            onDuoRules = if (container.duoGapsStore != null) ({ backStack.add(DuoRulesKey) }) else null,
         )
+    }
+
+    entry<UserscriptBrowserKey> { key ->
+        UserscriptBrowserScreen(
+            host = container.userscriptBrowserHost,
+            initialUrl = key.initialUrl ?: (NodeSeekSite.BASE_URL + "/"),
+            siteOrigin = NodeSeekSite.BASE_URL,
+            onOpenExternal = openExternalUrl,
+            onOpenManager = { backStack.add(UserscriptManagerKey) },
+            onClose = { backStack.removeLastOrNull() },
+        )
+    }
+
+    entry<UserscriptManagerKey> {
+        UserscriptManagerScreen(
+            backend = container.userscriptBackend,
+            onOpenBrowser = { backStack.add(UserscriptBrowserKey()) },
+            onOpenExternal = openExternalUrl,
+            onBack = { backStack.removeLastOrNull() },
+        )
+    }
+
+    entry<DuoRulesKey> {
+        container.duoGapsStore?.let { store ->
+            LaunchedEffect(store) { store.load() }
+            DuoRulesScreen(
+                store = store,
+                onBack = { backStack.removeLastOrNull() },
+            )
+        }
     }
 
     entry<VpsCalculatorKey> {

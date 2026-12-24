@@ -1,6 +1,6 @@
 <resources>
     <string name="site_switch_failed">切换站点失败，已返回原站点，请稍后重试</string>
-    <string name="app_name">Nodyssey Air</string>
+    <string name="app_name">Nodyssey Duo</string>
 
     <!-- 屏幕阅读器焦点落在进度指示器上时读出的名字；见 Modifier.describedAsLoading -->
     <string name="loading_indicator_label">加载中</string>
@@ -551,7 +551,7 @@
     <string name="settings_clear_cache">清除缓存</string>
     <string name="settings_clear_cache_size">图片与帖子缓存 %1$s</string>
     <string name="settings_about">关于</string>
-    <string name="settings_about_app">关于 Nodyssey Air</string>
+    <string name="settings_about_app">关于 Nodyssey Duo</string>
     <string name="settings_version">v%1$s</string>
     <string name="settings_update_on_launch">启动时检查更新</string>
     <string name="settings_update_dev_channel">接收 dev 版更新</string>
@@ -789,11 +789,11 @@
 
     <string name="network_check_hint_title">这份报告说明什么</string>
     <string name="network_check_hint_layers">DNS、连接、首字节三项大而下载快，是在等；三项都小而下载慢，才是带宽被限。进度条一点点爬属于后者。</string>
-    <string name="network_check_hint_custom_tab">帖子里的链接是交给上面那个 App 打开的，流量算它的，不算 Nodyssey Air 的。它和默认浏览器不是同一个的时候，「App 里慢、浏览器里快」多半就是这个原因——VPN 的分应用代理是按 App 算的。</string>
+    <string name="network_check_hint_custom_tab">帖子里的链接是交给上面那个 App 打开的，流量算它的，不算 Nodyssey Duo 的。它和默认浏览器不是同一个的时候，「App 里慢、浏览器里快」多半就是这个原因——VPN 的分应用代理是按 App 算的。</string>
     <string name="network_check_hint_scope">论坛和更新源分开测：只有一边慢，是那条线路的问题；两边都慢，是这台设备的连接。</string>
 
     <!-- About & community (board f1). -->
-    <string name="about_title">关于 Nodyssey Air</string>
+    <string name="about_title">关于 Nodyssey Duo</string>
     <string name="about_community_title">关于 · 社区</string>
     <string name="about_community_hint">论坛信息、联络方式与友站</string>
     <string name="about_version">版本 %1$s (%2$d)</string>
@@ -817,7 +817,7 @@
     <string name="about_update_cancel">取消</string>
     <string name="about_update_install">立即安装</string>
     <string name="about_update_open_release">在 GitHub 查看 ↗</string>
-    <string name="about_update_permission_hint">系统要求你先允许 Nodyssey Air 安装应用，开一次就行。</string>
+    <string name="about_update_permission_hint">系统要求你先允许 Nodyssey Duo 安装应用，开一次就行。</string>
     <string name="about_update_permission_action">去开启</string>
     <string name="about_install_failed_blocked">系统拦下了这次安装，可能是应用商店的安全检查或设备策略。</string>
     <string name="about_install_failed_conflict">和已装的版本冲突，签名不同或版本更旧。可先卸载再装。</string>
@@ -834,7 +834,7 @@
     <string name="about_feedback">问题反馈</string>
     <string name="about_feedback_hint">在本分支的 GitHub Issues 反馈问题</string>
     <string name="about_app_telegram_group">Telegram 交流群</string>
-    <string name="about_app_telegram_group_hint">交流 Nodyssey Air、反馈问题与讨论新版本</string>
+    <string name="about_app_telegram_group_hint">交流 Nodyssey Duo、反馈问题与讨论新版本</string>
     <string name="about_upstream">原项目 Nodyssey 与致谢</string>
     <string name="about_changelog">更新日志</string>
     <string name="about_help">使用帮助</string>
@@ -883,7 +883,7 @@
     <string name="changelog_failed_hint">更新日志读自项目发布的版本清单，可稍后重试。</string>
     <string name="changelog_all_releases">查看全部 Releases ↗</string>
 
-    <string name="licenses_summary">Nodyssey Air 是 GPL-3.0 开源软件，并使用下列主要开源组件。点击条目可查看对应源码与许可信息。</string>
+    <string name="licenses_summary">Nodyssey Duo 是 GPL-3.0 开源软件，并使用下列主要开源组件。点击条目可查看对应源码与许可信息。</string>
     <string name="licenses_app_section">本应用</string>
     <string name="licenses_dependencies_section">主要运行时依赖</string>
     <string name="licenses_lockfile_note">完整且精确的传递依赖版本以源码仓库中的 app/gradle.lockfile 为准。</string>
@@ -1949,7 +1949,7 @@
     <string name="onboarding_done">开始使用</string>
     <string name="onboarding_progress">第 %1$d 屏，共 %2$d 屏</string>
 
-    <string name="onboarding_welcome_title">欢迎使用 Nodyssey Air</string>
+    <string name="onboarding_welcome_title">欢迎使用 Nodyssey Duo</string>
     <string name="onboarding_welcome_body">%1$s 的第三方客户端</string>
 
     <string name="onboarding_one_hand_title">单手模式</string>
@@ -2653,4 +2653,216 @@
     <string name="post_quote_peek_jump_op">跳转至主楼</string>
     <string name="post_return_to_floor">返回 %1$d楼</string>
     <string name="post_return_to_op">返回主楼</string>
+
+    <!-- Duo Userscript Engine -->
+    <string name="duo_engine_manager_title">用户脚本管理</string>
+    <string name="duo_engine_browser_title">脚本浏览器</string>
+    <string name="duo_engine_open_browser">打开脚本浏览器</string>
+    <string name="duo_engine_open_manager">管理用户脚本</string>
+    <string name="duo_engine_unsupported_platform">当前平台暂不支持内置用户脚本引擎</string>
+    <string name="duo_engine_install_section">安装脚本</string>
+    <string name="duo_engine_install_url_label">脚本直链 URL（.user.js）</string>
+    <string name="duo_engine_install_url_placeholder">https://update.greasyfork.org/scripts/...</string>
+    <string name="duo_engine_install_url_button">从链接安装</string>
+    <string name="duo_engine_install_local_button">导入本地 .user.js</string>
+    <string name="duo_engine_install_paste_button">粘贴脚本源码</string>
+    <string name="duo_engine_install_paste_title">粘贴用户脚本源码</string>
+    <string name="duo_engine_install_paste_hint">包含 ==UserScript== 元数据头</string>
+    <string name="duo_engine_install_confirm">安装</string>
+    <string name="duo_engine_installing">正在安装…</string>
+    <string name="duo_engine_install_success">已安装：%1$s v%2$s</string>
+    <string name="duo_engine_install_failed">安装失败：%1$s</string>
+    <string name="duo_engine_suggested_section">推荐脚本目录（需自行安装）</string>
+    <string name="duo_engine_suggested_notice">本应用不预置任何第三方脚本源码，点击下方按钮可由你自行从官方页面或直链安装。</string>
+    <string name="duo_engine_suggested_author">作者：%1$s · %2$s</string>
+    <string name="duo_engine_suggested_fill_install">填入并安装</string>
+    <string name="duo_engine_suggested_open_page">打开来源页</string>
+    <string name="duo_engine_installed_section">已安装脚本（%1$d）</string>
+    <string name="duo_engine_empty_title">尚未安装用户脚本</string>
+    <string name="duo_engine_empty_body">可通过上方直链、本地 .user.js 文件或推荐目录自行安装。</string>
+    <string name="duo_engine_script_meta">v%1$s · %2$d 个匹配规则 · %3$d 个依赖缓存 · %4$d 条存储</string>
+    <string name="duo_engine_script_author">作者：%1$s</string>
+    <string name="duo_engine_script_requires">依赖缓存：%1$d</string>
+    <string name="duo_engine_check_all_updates">检查全部更新</string>
+    <string name="duo_engine_check_update">检查更新</string>
+    <string name="duo_engine_checking_updates">正在检查更新…</string>
+    <string name="duo_engine_update_none">当前已是最新版本（%1$s）</string>
+    <string name="duo_engine_update_done">已更新 %1$s：%2$s → %3$s</string>
+    <string name="duo_engine_update_failed">检查更新失败：%1$s</string>
+    <string name="duo_engine_update_summary">检查完成：已更新 %1$d 个，失败 %2$d 个</string>
+    <string name="duo_engine_clear_storage">清空数据</string>
+    <string name="duo_engine_clear_storage_title">清空脚本存储？</string>
+    <string name="duo_engine_clear_storage_body">将清除「%1$s」保存的所有 GM 本地设置与缓存数据，脚本本身不会删除。</string>
+    <string name="duo_engine_storage_cleared">已清空「%1$s」的本地数据</string>
+    <string name="duo_engine_remove">卸载</string>
+    <string name="duo_engine_remove_title">卸载用户脚本？</string>
+    <string name="duo_engine_remove_body">将删除「%1$s」及其缓存依赖和本地数据。</string>
+    <string name="duo_engine_removed">已卸载「%1$s」</string>
+    <string name="duo_engine_backup_section">备份与恢复</string>
+    <string name="duo_engine_export_backup">导出脚本备份</string>
+    <string name="duo_engine_import_backup">导入脚本备份</string>
+    <string name="duo_engine_export_success">脚本备份已导出</string>
+    <string name="duo_engine_export_failed">导出失败</string>
+    <string name="duo_engine_import_success">已导入 %1$d 个脚本</string>
+    <string name="duo_engine_import_failed">导入失败：%1$s</string>
+    <string name="duo_engine_menu_title">脚本菜单</string>
+    <string name="duo_engine_menu_empty">当前页面暂无脚本注册菜单项</string>
+    <string name="duo_engine_reload">刷新</string>
+    <string name="duo_engine_switch_site">切换站点</string>
+    <string name="duo_engine_open_external">外部打开</string>
+    <string name="duo_engine_popup_title">弹窗页面</string>
+    <string name="duo_engine_close">关闭</string>
+    <string name="duo_engine_cancel">取消</string>
+    <string name="duo_engine_confirm">确定</string>
+    <string name="duo_engine_js_alert_title">页面提示</string>
+    <string name="duo_engine_js_confirm_title">页面确认</string>
+    <string name="duo_engine_js_prompt_title">页面输入</string>
+    <string name="duo_engine_download_saved">已保存文件：%1$s</string>
+    <string name="duo_engine_download_failed">文件保存失败：%1$s</string>
+    <string name="duo_engine_script_count_badge">%1$d 脚本</string>
+    <string name="duo_engine_proxy_applying">代理正在切换，稍候加载…</string>
+    <string name="duo_engine_proxy_unavailable">当前代理不可用，请检查网络设置</string>
+
+    <!-- Duo Gaps -->
+    <string name="duo_gap_score_badge_value">S %1$d · %2$s</string>
+    <string name="duo_gap_score_badge_insufficient">S -- · 数据不足</string>
+    <string name="duo_gap_score_sheet_title">账号双维参考评分</string>
+    <string name="duo_gap_score_sheet_title_user">账号双维参考评分 · %1$s</string>
+    <string name="duo_gap_score_combined_label">综合参考分 (S)</string>
+    <string name="duo_gap_score_stability_label">账号稳定度 (C)</string>
+    <string name="duo_gap_score_anomaly_label">行为异常度 (R)</string>
+    <string name="duo_gap_score_formula_note">综合分 = clamp(C - 0.6 × R, 0, 100)</string>
+    <string name="duo_gap_score_days_value">有效天数：%1$s 天</string>
+    <string name="duo_gap_score_detail_age">账龄分：%1$d</string>
+    <string name="duo_gap_score_detail_level">等级分：%1$d</string>
+    <string name="duo_gap_score_detail_stars">星尘分：%1$d</string>
+    <string name="duo_gap_score_detail_milestones">历史里程碑：%1$d</string>
+    <string name="duo_gap_score_detail_tenure">长期活跃加成：%1$d</string>
+    <string name="duo_gap_score_detail_daily_posts">日均发帖：%1$s（偏离 +%2$d）</string>
+    <string name="duo_gap_score_detail_daily_comments">日均评论：%1$s（偏离 +%2$d）</string>
+    <string name="duo_gap_score_detail_daily_legs">日均鸡腿：%1$s（偏离 +%2$d）</string>
+    <string name="duo_gap_score_detail_age_factor">账龄权重倍率：%1$s×</string>
+    <string name="duo_gap_score_detail_combo">组合异常附加：%1$d（新号 +%2$d）</string>
+    <string name="duo_gap_score_band_near_zero">近零</string>
+    <string name="duo_gap_score_band_very_low">极低</string>
+    <string name="duo_gap_score_band_low">低</string>
+    <string name="duo_gap_score_band_mild">轻度</string>
+    <string name="duo_gap_score_band_moderate">中度</string>
+    <string name="duo_gap_score_band_high">高</string>
+    <string name="duo_gap_score_band_very_high">极高</string>
+    <string name="duo_gap_score_band_insufficient">数据不足</string>
+    <string name="duo_gap_score_summary_near_zero">参考分极优，风险接近零</string>
+    <string name="duo_gap_score_summary_very_low">参考分优秀，风险极低</string>
+    <string name="duo_gap_score_summary_low">参考分较好，风险较低</string>
+    <string name="duo_gap_score_summary_mild">参考分一般，轻度风险</string>
+    <string name="duo_gap_score_summary_moderate">参考分偏低，不推荐</string>
+    <string name="duo_gap_score_summary_high">参考分极低，不建议</string>
+    <string name="duo_gap_score_summary_very_high">参考分处于最低档，不予推荐</string>
+    <string name="duo_gap_score_summary_insufficient">资料不足，暂无法形成完整评分</string>
+    <string name="duo_gap_anomaly_none">未触发异常规则</string>
+    <string name="duo_gap_anomaly_slight">轻微异常</string>
+    <string name="duo_gap_anomaly_moderate">中等异常</string>
+    <string name="duo_gap_anomaly_marked">明显异常</string>
+    <string name="duo_gap_anomaly_insufficient">数据不足</string>
+    <string name="duo_gap_score_warning_high_legs">日均鸡腿变化高于 50，请结合上下文判断</string>
+    <string name="duo_gap_score_warning_low_activity">日均评论不足 1 条，活跃样本较少</string>
+    <string name="duo_gap_score_warning_combo">触发高频发帖与评论组合规则</string>
+    <string name="duo_gap_score_disclaimer">*启发式参考，非真实安全概率；不代表交易担保或欺诈认定。</string>
+    <string name="duo_gap_level_badge">Lv %1$d</string>
+    <string name="duo_gap_level_unknown">Lv --</string>
+
+    <string name="duo_gap_ruling_card_title">管理与违规记录</string>
+    <string name="duo_gap_ruling_loading">正在查询管理记录…</string>
+    <string name="duo_gap_ruling_empty">暂无公开管理记录</string>
+    <string name="duo_gap_ruling_error">查询失败，点击重试</string>
+    <string name="duo_gap_ruling_error_status">管理记录查询失败（%1$d），点击重试</string>
+    <string name="duo_gap_ruling_date_unknown">日期未知</string>
+    <string name="duo_gap_ruling_other_action">其他管理操作</string>
+    <string name="duo_gap_ruling_reason">理由：%1$s</string>
+    <string name="duo_gap_ruling_sheet_title">管理记录 · %1$s</string>
+    <string name="duo_gap_ruling_refresh">刷新记录</string>
+
+    <string name="duo_gap_fold_keyword">已收起 · 命中关键字「%1$s」</string>
+    <string name="duo_gap_fold_blacklist">已收起 · 黑名单用户 %1$s</string>
+    <string name="duo_gap_fold_blacklist_remark">已收起 · 黑名单用户 %1$s（%2$s）</string>
+    <string name="duo_gap_fold_show">显示</string>
+    <string name="duo_gap_fold_hide">收起</string>
+    <string name="duo_gap_badge_friend">好友</string>
+    <string name="duo_gap_badge_blacklist">黑名单</string>
+
+    <string name="duo_gap_rules_title">增强规则与关系</string>
+    <string name="duo_gap_tab_keywords">关键字规则</string>
+    <string name="duo_gap_tab_filter">筛选与显示</string>
+    <string name="duo_gap_tab_relations">好友与黑名单</string>
+    <string name="duo_gap_keywords_enable_title">启用关键字规则</string>
+    <string name="duo_gap_keywords_enable_desc">支持英文/中文逗号分隔（或关系）及 /正则/flags，始终忽略大小写。主贴与好友仅高亮，不折叠或隐藏。</string>
+    <string name="duo_gap_keywords_input_label">关键字或正则表达式</string>
+    <string name="duo_gap_keywords_input_hint">例如：抽奖,推广 或 /out|sold/i</string>
+    <string name="duo_gap_keywords_invalid_regex">正则表达式无效，保存后将被跳过</string>
+    <string name="duo_gap_keywords_type_block">屏蔽</string>
+    <string name="duo_gap_keywords_type_highlight">高亮</string>
+    <string name="duo_gap_keywords_mode_fold">折叠</string>
+    <string name="duo_gap_keywords_mode_hide">隐藏</string>
+    <string name="duo_gap_keywords_add_btn">添加规则</string>
+    <string name="duo_gap_keywords_update_btn">更新规则</string>
+    <string name="duo_gap_keywords_empty">还没有关键字规则</string>
+    <string name="duo_gap_keywords_saved">规则已保存</string>
+    <string name="duo_gap_keywords_removed">规则已删除</string>
+    <string name="duo_gap_keywords_label_highlight">高亮</string>
+    <string name="duo_gap_keywords_label_fold">折叠</string>
+    <string name="duo_gap_keywords_label_hide">隐藏</string>
+
+    <string name="duo_gap_low_level_title">隐藏高于当前等级的锁定帖</string>
+    <string name="duo_gap_low_level_desc">仅作用于帖子列表页：当帖子所需等级高于你的当前等级时自动隐藏。</string>
+    <string name="duo_gap_rel_section_behavior">关系显示与默认策略</string>
+    <string name="duo_gap_rel_friends_enable">启用好友高亮与豁免</string>
+    <string name="duo_gap_rel_friends_enable_desc">好友的帖子与评论不受关键字折叠/隐藏影响，仅保留高亮。</string>
+    <string name="duo_gap_rel_blacklist_enable">启用黑名单处理</string>
+    <string name="duo_gap_rel_blacklist_default_mode">默认黑名单模式</string>
+    <string name="duo_gap_rel_show_friend_btn">显示快捷加好友按钮</string>
+    <string name="duo_gap_rel_show_block_btn">显示快捷拉黑按钮</string>
+    <string name="duo_gap_mode_fold">折叠</string>
+    <string name="duo_gap_mode_official">官方拉黑</string>
+    <string name="duo_gap_mode_mark">仅标记</string>
+
+    <string name="duo_gap_rel_search_hint">搜索精确用户名或备注</string>
+    <string name="duo_gap_rel_add_friend">添加好友</string>
+    <string name="duo_gap_rel_add_blacklist">添加黑名单</string>
+    <string name="duo_gap_rel_export_json">导出 JSON</string>
+    <string name="duo_gap_rel_import_json">导入 JSON</string>
+    <string name="duo_gap_rel_friends_header">好友（%1$d）</string>
+    <string name="duo_gap_rel_blacklist_header">黑名单（%1$d）</string>
+    <string name="duo_gap_rel_friends_empty">暂无好友记录</string>
+    <string name="duo_gap_rel_blacklist_empty">暂无黑名单记录</string>
+    <string name="duo_gap_rel_edit">编辑</string>
+    <string name="duo_gap_rel_dialog_friend_title">好友备注</string>
+    <string name="duo_gap_rel_dialog_blacklist_title">黑名单设置</string>
+    <string name="duo_gap_rel_username_label">用户名（区分大小写）</string>
+    <string name="duo_gap_rel_remark_label">备注</string>
+    <string name="duo_gap_rel_userid_label">用户 ID（可选，用于同步解除官方拉黑）</string>
+    <string name="duo_gap_rel_exported">已复制关系数据 JSON</string>
+    <string name="duo_gap_rel_import_title">导入好友与黑名单 JSON</string>
+    <string name="duo_gap_rel_import_hint">粘贴导出的 JSON（兼容旧版 hide 模式自动转为官方拉黑）</string>
+    <string name="duo_gap_rel_import_merge">与现有数据合并（关闭则覆盖）</string>
+    <string name="duo_gap_rel_import_confirm">导入</string>
+    <string name="duo_gap_rel_import_success">已导入 %1$d 条记录</string>
+    <string name="duo_gap_rel_import_failed">导入失败：JSON 格式无效</string>
+    <string name="duo_gap_rel_sync_failed">本地已更新，但服务器拉黑同步失败：%1$s</string>
+    <string name="duo_gap_rel_no_remark">无备注</string>
+    <string name="duo_gap_rel_uid_tag">UID %1$s</string>
+
+    <!-- Duo Integration Navigation -->
+    <string name="duo_nav_section">Nodyssey Duo 增强</string>
+    <string name="duo_nav_browser_subtitle">内置 WebView + GM_* 引擎（需自行安装脚本）</string>
+    <string name="duo_nav_manager_subtitle">安装、更新与备份第三方用户脚本</string>
+    <string name="duo_nav_rules_subtitle">关键字隐藏/折叠/高亮、低等级屏蔽与好友黑名单</string>
+    <string name="duo_nav_rulings_action">查违规记录</string>
+    <string name="duo_nav_score_action">双维参考评分</string>
+    <string name="duo_nav_friend_add">设为好友</string>
+    <string name="duo_nav_friend_remove">移除好友</string>
+    <string name="duo_nav_blacklist_add">加入黑名单</string>
+    <string name="duo_nav_blacklist_remove">移除黑名单</string>
+    <string name="duo_nav_user_relations_title">Duo 关系与记录</string>
+    <string name="duo_nav_score_loading">正在计算参考评分…</string>
+    <string name="duo_nav_score_failed">评分资料读取失败</string>
 </resources>

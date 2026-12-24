@@ -63,7 +63,7 @@ class StartupProfileGenerator {
     }
 }
 
-internal const val APP = "io.github.nodyssey"
+internal const val APP = "io.github.nodyssey.duo"
 private const val CONTENT_TIMEOUT_MS = 30_000L
 
 // tab_home, onboarding_skip, post_reply_count and the two reading position labels in :ui.

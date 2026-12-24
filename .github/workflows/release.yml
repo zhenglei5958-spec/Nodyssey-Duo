@@ -53,6 +53,7 @@ permissions:
 
 jobs:
   release:
+    if: github.repository == 'weishiair/nodyssey'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     # Read by the `ios` job below, which builds the same release and needs the same version metadata. It
@@ -420,7 +421,7 @@ jobs:
   ios-checks:
     # Keep GitHub as the fallback until Codemagic has been verified and explicitly enabled.
     # Manual release runs continue to support ios_ref repairs and Telegram notifications.
-    if: ${{ github.event_name == 'workflow_dispatch' || vars.CODEMAGIC_IOS_RELEASE != 'true' }}
+    if: ${{ github.repository == 'weishiair/nodyssey' && (github.event_name == 'workflow_dispatch' || vars.CODEMAGIC_IOS_RELEASE != 'true') }}
     needs: release
     # Native runtime and ARM simulator regressions require an ARM Mac host.
     runs-on: ${{ inputs.ios_runner || 'macos-15' }}
@@ -550,7 +551,7 @@ jobs:
     # Runs after `ios-checks` passes on ARM Mac. Packaging defaults to `macos-15-intel` (14 GB RAM)
     # because Kotlin/Native Release LTO (`DevirtualizationAnalysis`) exceeds the 5 GB heap ceiling
     # available on 7 GB ARM runners while still cross-compiling the exact `arm64` device IPA.
-    if: ${{ github.event_name == 'workflow_dispatch' || vars.CODEMAGIC_IOS_RELEASE != 'true' }}
+    if: ${{ github.repository == 'weishiair/nodyssey' && (github.event_name == 'workflow_dispatch' || vars.CODEMAGIC_IOS_RELEASE != 'true') }}
     needs: [release, ios-checks]
     runs-on: ${{ inputs.ios_package_runner || 'macos-15-intel' }}
     timeout-minutes: 120

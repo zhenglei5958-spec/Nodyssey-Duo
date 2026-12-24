@@ -19,6 +19,7 @@ permissions:
 
 jobs:
   build:
+    if: github.repository == 'weishiair/nodyssey'
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -159,6 +160,7 @@ jobs:
           if-no-files-found: ignore
 
   device-test:
+    if: github.repository == 'weishiair/nodyssey'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 30

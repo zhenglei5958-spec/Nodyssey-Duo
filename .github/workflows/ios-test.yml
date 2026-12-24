@@ -32,7 +32,7 @@ concurrency:
 
 jobs:
   validate:
-    if: inputs.platform != 'ios' && inputs.checks_only != true
+    if: github.repository == 'weishiair/nodyssey' && inputs.platform != 'ios' && inputs.checks_only != true
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -70,7 +70,7 @@ jobs:
         run: ./gradlew --stop
 
   android:
-    if: inputs.platform != 'ios' && inputs.checks_only != true
+    if: github.repository == 'weishiair/nodyssey' && inputs.platform != 'ios' && inputs.checks_only != true
     needs: validate
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -142,7 +142,7 @@ jobs:
         run: ./gradlew --stop
 
   ios:
-    if: inputs.platform != 'android'
+    if: github.repository == 'weishiair/nodyssey' && inputs.platform != 'android'
     runs-on: ${{ inputs.ios_runner || 'macos-15' }}
     timeout-minutes: 90
     env:
@@ -254,7 +254,7 @@ jobs:
         run: ./gradlew --stop
 
   ios-package:
-    if: inputs.platform != 'android' && inputs.checks_only != true
+    if: github.repository == 'weishiair/nodyssey' && inputs.platform != 'android' && inputs.checks_only != true
     needs: ios
     runs-on: ${{ inputs.ios_package_runner || 'macos-15-intel' }}
     timeout-minutes: 120

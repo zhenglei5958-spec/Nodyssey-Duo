@@ -2,6 +2,8 @@ package io.github.nodyssey.di
 
 import android.content.Context
 import androidx.core.app.NotificationManagerCompat
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import coil3.SingletonImageLoader
 import io.github.nodyssey.core.ActiveSite
 import io.github.nodyssey.core.NodeSeekSite
@@ -140,6 +142,15 @@ import io.github.nodyssey.data.sticker.GitHubStickerSource
 import io.github.nodyssey.data.sticker.StickerLibrary
 import io.github.nodyssey.data.update.AppUpdateRepository
 import io.github.nodyssey.data.update.DefaultAppUpdateRepository
+import io.github.nodyssey.duo.AndroidUserscriptBackend
+import io.github.nodyssey.duo.gaps.DuoAccountMetricsInput
+import io.github.nodyssey.duo.gaps.DuoAccountScorer
+import io.github.nodyssey.duo.gaps.DuoBlockListSync
+import io.github.nodyssey.duo.gaps.DuoGapsStore
+import io.github.nodyssey.duo.gaps.DuoHttpFetcher
+import io.github.nodyssey.duo.gaps.DuoHttpResult
+import io.github.nodyssey.duo.gaps.DuoKeyValueStore
+import io.github.nodyssey.duo.gaps.DuoRulingsRepository
 import io.github.nodyssey.notifications.AndroidLotteryPlatform
 import io.github.nodyssey.notifications.lotteryDataStore
 import io.github.nodyssey.platform.AndroidAccountCookies
@@ -153,6 +164,7 @@ import io.github.nodyssey.platform.defaultBrowser
 import io.github.nodyssey.platform.deviceIdentity
 import io.github.nodyssey.platform.networkSnapshot
 import io.github.nodyssey.platform.webViewProvider
+import io.github.nodyssey.ui.duo.engine.UserscriptBrowserHost
 import io.github.nodyssey.ui.login.WebViewNetworkState
 import io.github.plaza.core.AppClock
 import io.github.plaza.core.AppDispatchers
@@ -204,9 +216,11 @@ import okhttp3.Cache
 import okhttp3.ConnectionPool
 import okhttp3.CookieJar
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import okhttp3.brotli.BrotliInterceptor
 import java.io.File
 import java.io.IOException
+import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
 
 /**
@@ -269,6 +283,8 @@ class DefaultAppContainer(
     suspend fun shutdown() {
         WebViewRequestRoute.unbind(this)
         challengeSolver.stop()
+        if (userscriptBackendCreated) runCatching { userscriptBackend.close() }
+        if (duoGapsStoreCreated) runCatching { duoGapsStore.flush() }
         try {
             webViewDohRoute.stop()
         } catch (_: TimeoutCancellationException) {
@@ -1155,28 +1171,117 @@ class DefaultAppContainer(
     }
 
     override val appUpdateRepository: AppUpdateRepository by lazy {
-        DefaultAppUpdateRepository(
-            source =
-            UpdateManifestSource(
-                okHttpClient = gitHubClient,
+        if (!NodysseyRelease.AUTO_UPDATE_ENABLED) {
+            io.github.nodyssey.core.DisabledAppUpdateRepository
+        } else {
+            DefaultAppUpdateRepository(
+                source =
+                UpdateManifestSource(
+                    okHttpClient = gitHubClient,
+                    dispatchers = dispatchers,
+                    userAgent = "Nodyssey/${appVersion.name} (+https://github.com/${NodysseyRelease.REPOSITORY})",
+                    manifestBaseUrl = NodysseyRelease.UPDATES_BASE_URL,
+                    repository = NodysseyRelease.REPOSITORY,
+                ),
+                store = settingsRepository,
+                clock = clock,
                 dispatchers = dispatchers,
-                userAgent = "Nodyssey/${appVersion.name} (+https://github.com/${NodysseyRelease.REPOSITORY})",
-                manifestBaseUrl = NodysseyRelease.UPDATES_BASE_URL,
-                repository = NodysseyRelease.REPOSITORY,
-            ),
-            store = settingsRepository,
-            clock = clock,
-            dispatchers = dispatchers,
-            scope = appScope,
-            currentVersionName = appVersion.name,
-            // The cache: an APK that has been installed is dead weight, and one that never got
-            // installed is not worth keeping across a system cleanup either.
-            downloadDirectory = File(appContext.cacheDir, "updates"),
-            sourceId = NodysseyRelease.REPOSITORY,
-        )
+                scope = appScope,
+                currentVersionName = appVersion.name,
+                // The cache: an APK that has been installed is dead weight, and one that never got
+                // installed is not worth keeping across a system cleanup either.
+                downloadDirectory = File(appContext.cacheDir, "updates"),
+                sourceId = NodysseyRelease.REPOSITORY,
+            )
+        }
     }
 
     override val apkInstaller: ApkInstaller by lazy { AndroidApkInstaller(appContext, dispatchers) }
+
+    @Volatile
+    private var userscriptBackendCreated = false
+
+    @Volatile
+    private var duoGapsStoreCreated = false
+
+    override val userscriptBackend: AndroidUserscriptBackend by lazy {
+        userscriptBackendCreated = true
+        AndroidUserscriptBackend(
+            context = appContext,
+            baseHttpClient = okHttpClient,
+            thirdPartyHttpClient = imageContentClient,
+            appScope = appScope,
+        )
+    }
+
+    override val userscriptBrowserHost: UserscriptBrowserHost
+        get() = userscriptBackend.browserHost
+
+    override val duoRulingsRepository: DuoRulingsRepository by lazy {
+        val fetcher = DuoHttpFetcher { url, timeoutMs ->
+            withContext(dispatchers.io) {
+                val client = imageContentClient.newBuilder()
+                    .callTimeout(timeoutMs.toLong().coerceAtLeast(1_000L), TimeUnit.MILLISECONDS)
+                    .build()
+                val request = Request.Builder().url(url).get().build()
+                try {
+                    client.newCall(request).execute().use { response ->
+                        val headers = response.headers.names()
+                            .associate { name -> name.lowercase() to response.headers(name).joinToString(", ") }
+                        DuoHttpResult.Response(
+                            statusCode = response.code,
+                            body = response.body.string(),
+                            headers = headers,
+                        )
+                    }
+                } catch (e: SocketTimeoutException) {
+                    DuoHttpResult.Failure(message = e.message ?: "timeout", isTimeout = true)
+                } catch (e: IOException) {
+                    DuoHttpResult.Failure(message = e.message ?: "network error", isTimeout = false)
+                }
+            }
+        }
+        DuoRulingsRepository(fetcher = fetcher, clock = clock)
+    }
+
+    override val duoGapsStore: DuoGapsStore by lazy {
+        duoGapsStoreCreated = true
+        val dataStore = appContext.duoGapsDataStore(site)
+        val kvStore = object : DuoKeyValueStore {
+            override suspend fun read(key: String): String? =
+                dataStore.data.first()[stringPreferencesKey(key)]
+
+            override suspend fun write(key: String, value: String) {
+                dataStore.edit { prefs -> prefs[stringPreferencesKey(key)] = value }
+            }
+        }
+        val sync = object : DuoBlockListSync {
+            override suspend fun blockUser(username: String): Result<Unit> =
+                runCatchingExceptCancellation { accountSettingsRepository.block(username) }
+
+            override suspend fun unblockUser(userId: String): Result<Unit> {
+                val uid = userId.toLongOrNull()
+                    ?: return Result.failure(IllegalArgumentException("Invalid UID"))
+                return runCatchingExceptCancellation { accountSettingsRepository.unblock(uid) }
+            }
+        }
+        DuoGapsStore(
+            keyValueStore = kvStore,
+            blockListSync = sync,
+            clock = clock,
+            scope = appScope,
+        )
+    }
+
+    override val duoScoreFetcher: suspend (Long) -> DuoAccountMetricsInput? = { uid ->
+        runCatchingExceptCancellation {
+            val raw = jsonClient.getJson(
+                path = NodeSeekJsonClient.accountInfoPath(uid),
+                referer = NodeSeekSite.BASE_URL + NodeSeekSite.spacePath(uid),
+            )
+            DuoAccountScorer.parseAccountInfoJson(raw)
+        }.getOrNull()
+    }
 
     private companion object {
         /** A DNS answer is a few hundred bytes; this holds far more of them than the app ever asks for. */

@@ -88,6 +88,9 @@ internal val NavKeySavedStateConfiguration =
                     subclass(ImageViewerKey::class)
                     subclass(SignInKey::class)
                     subclass(WebKey::class)
+                    subclass(UserscriptBrowserKey::class)
+                    subclass(UserscriptManagerKey::class)
+                    subclass(DuoRulesKey::class)
                 }
             }
     }

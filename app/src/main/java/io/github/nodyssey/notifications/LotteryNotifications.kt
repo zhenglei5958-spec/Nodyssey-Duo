@@ -42,7 +42,7 @@ import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 
 internal val Context.lotteryDataStore by preferencesDataStore(name = "lottery")
-private const val ACTION_DRAW = "io.github.nodyssey.action.LOTTERY_DRAW"
+private const val ACTION_DRAW = "io.github.nodyssey.duo.action.LOTTERY_DRAW"
 
 class AndroidLotteryPlatform(private val context: Context, private val site: Site) : LotteryPlatform {
     override suspend fun sync(entries: List<LotteryEntry>) {
@@ -163,7 +163,7 @@ private fun alarmIntent(context: Context, site: Site, key: String): PendingInten
         0,
         Intent(context, LotteryAlarmReceiver::class.java)
             .setAction(ACTION_DRAW)
-            .setData("nodyssey-lottery://${site.name}/$key".toUri())
+            .setData("nodyssey-duo-lottery://${site.name}/$key".toUri())
             .putExtra("site", site.name)
             .putExtra("draw", key),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,

@@ -145,7 +145,7 @@ class MinifiedStartupSmokeTest {
 
     private companion object {
         /** The minified build type carries no `applicationIdSuffix` — this is the release id. */
-        const val APP = "io.github.nodyssey"
+        const val APP = "io.github.nodyssey.duo"
 
         /** Generous because the CI emulator cold-starts the process under swiftshader. */
         const val STARTUP_TIMEOUT_MS = 30_000L
@@ -161,7 +161,7 @@ class MinifiedStartupSmokeTest {
         const val ANR_DIALOG_TITLE = "android:id/alertTitle"
 
         /** `app_name`, which is `translatable="false"` — what the system puts in "X isn't responding". */
-        const val APP_LABEL = "Nodyssey"
+        const val APP_LABEL = "Nodyssey Duo"
 
         /** The hint on 首页's search button, not a tab label — see where it is used. */
         val SEARCH_ENTRY: Pattern = Pattern.compile("搜索帖子或用户|搜尋文章或用戶|Search posts or users")

@@ -80,6 +80,30 @@ private data class LibraryLicense(
 private val SHIPPED_LIBRARIES =
     listOf(
         LibraryLicense(
+            key = "upstream-nodyssey-air",
+            name = "Nodyssey Air (weishiair/nodyssey)",
+            license = "GNU General Public License v3.0",
+            sourceUrl = "https://github.com/weishiair/nodyssey",
+        ),
+        LibraryLicense(
+            key = "upstream-nodyssey",
+            name = "Nodyssey (5151561/nodyssey)",
+            license = "GNU General Public License v3.0",
+            sourceUrl = "https://github.com/5151561/nodyssey",
+        ),
+        LibraryLicense(
+            key = "woodll-nodeseek-pro",
+            name = "Nodeseek Pro (Woodll)",
+            license = "GNU General Public License v3.0",
+            sourceUrl = "https://greasyfork.org/scripts/567109-nodeseek-pro",
+        ),
+        LibraryLicense(
+            key = "userscripts-not-bundled",
+            name = "NodeSeek Duo (#605053) · Not bundled",
+            license = "External script — user-installed at runtime",
+            sourceUrl = "https://greasyfork.org/scripts/605053",
+        ),
+        LibraryLicense(
             key = "androidx-jetpack-compose",
             name = "AndroidX · Jetpack Compose",
             license = "Apache License 2.0",

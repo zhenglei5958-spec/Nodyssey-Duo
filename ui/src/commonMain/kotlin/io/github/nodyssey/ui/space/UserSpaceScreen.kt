@@ -176,6 +176,7 @@ fun UserSpaceRoute(
     onVerify: (String) -> Unit,
     /** Readme/bio links. Separate from [onOpenBrowser] so our own URLs can stay in the app. */
     onLinkClick: (String) -> Unit = onOpenBrowser,
+    duoHeaderExtras: (@Composable (UserSpaceUiState) -> Unit)? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     UserSpaceScreen(
@@ -196,6 +197,7 @@ fun UserSpaceRoute(
         onLinkClick = onLinkClick,
         onSignIn = onSignIn,
         onVerify = onVerify,
+        duoHeaderExtras = duoHeaderExtras,
         modifier = modifier,
     )
 }
@@ -227,6 +229,7 @@ fun UserSpaceScreen(
     collections: Flow<PagingData<SpacePost>> = emptyFlow(),
     /** Readme/bio links. Separate from [onOpenBrowser] so our own URLs can stay in the app. */
     onLinkClick: (String) -> Unit = onOpenBrowser,
+    duoHeaderExtras: (@Composable (UserSpaceUiState) -> Unit)? = null,
 ) {
     val spaceUrl = NodeSeekSite.BASE_URL + NodeSeekSite.spacePath(state.uid)
     val notes = LocalUserNotes.current
@@ -314,7 +317,12 @@ fun UserSpaceScreen(
             val pagerHeight = maxHeight - with(LocalDensity.current) { tabsHeightPx.toDp() }
             Column(Modifier.fillMaxSize().verticalScroll(outerScroll, flingBehavior = rememberReadingFlingBehavior())) {
                 Box(Modifier.padding(start = LayerPageGutter, end = LayerPageGutter, bottom = LayerCardGap)) {
-                    SpaceHeader(state = state, onMessage = onMessage, onToggleFollow = onToggleFollow)
+                    SpaceHeader(
+                        state = state,
+                        onMessage = onMessage,
+                        onToggleFollow = onToggleFollow,
+                        duoHeaderExtras = duoHeaderExtras,
+                    )
                 }
                 SpaceTabs(
                     state = state,
@@ -475,6 +483,7 @@ private fun SpaceHeader(
     state: UserSpaceUiState,
     onMessage: () -> Unit,
     onToggleFollow: () -> Unit,
+    duoHeaderExtras: (@Composable (UserSpaceUiState) -> Unit)? = null,
 ) {
     val copy = rememberClipboardCopy()
     val copyNameLabel = stringResource(Res.string.space_copy_name)
@@ -559,6 +568,7 @@ private fun SpaceHeader(
                 }
             }
         }
+        duoHeaderExtras?.invoke(state)
     }
 }
 

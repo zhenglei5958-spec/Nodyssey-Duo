@@ -88,7 +88,7 @@ configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }.configu
 android {
     namespace = "io.github.nodyssey"
     defaultConfig {
-        applicationId = "io.github.nodyssey"
+        applicationId = "io.github.nodyssey.duo"
         // Select the JUnit 4 runner explicitly on every supported Android version.
         // The ECH workflow also rejects successful invocations that discover zero tests.
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

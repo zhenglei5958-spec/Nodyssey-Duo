@@ -48,6 +48,11 @@ import io.github.nodyssey.data.settings.ReportCompareStore
 import io.github.nodyssey.data.settings.SettingsRepository
 import io.github.nodyssey.data.sticker.StickerLibrary
 import io.github.nodyssey.data.update.AppUpdateRepository
+import io.github.nodyssey.duo.gaps.DuoAccountMetricsInput
+import io.github.nodyssey.duo.gaps.DuoGapsStore
+import io.github.nodyssey.duo.gaps.DuoRulingsRepository
+import io.github.nodyssey.ui.duo.engine.UserscriptBrowserHost
+import io.github.nodyssey.userscript.UserscriptBackend
 import io.github.plaza.core.AppClock
 import io.github.plaza.core.AppDispatchers
 import io.github.plaza.core.AppVersion
@@ -228,4 +233,13 @@ interface AppContainer {
      * screen that would show two rows and shrug at the rest.
      */
     val networkDiagnostics: NetworkDiagnostics?
+
+    /** Clean-room Android userscript engine; null on platforms without a WebView host. */
+    val userscriptBackend: UserscriptBackend? get() = null
+    val userscriptBrowserHost: UserscriptBrowserHost? get() = null
+
+    /** Clean-room Duo gap features: public rulings lookup, dual score, keyword rules, relations. */
+    val duoRulingsRepository: DuoRulingsRepository? get() = null
+    val duoGapsStore: DuoGapsStore? get() = null
+    val duoScoreFetcher: (suspend (Long) -> DuoAccountMetricsInput?)? get() = null
 }

@@ -22,6 +22,7 @@ concurrency:
 
 jobs:
   sync:
+    if: github.repository == 'weishiair/nodyssey'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

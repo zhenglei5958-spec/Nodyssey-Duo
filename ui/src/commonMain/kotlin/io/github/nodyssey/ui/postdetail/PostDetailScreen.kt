@@ -130,6 +130,8 @@ import io.github.nodyssey.data.composer.PostEditTarget
 import io.github.nodyssey.data.settings.DisplayDensity
 import io.github.nodyssey.data.settings.NestedReplyMode
 import io.github.nodyssey.data.settings.PostReplyStyle
+import io.github.nodyssey.duo.gaps.DuoGapsStore
+import io.github.nodyssey.duo.gaps.DuoRulingsRepository
 import io.github.nodyssey.model.PostContent
 import io.github.nodyssey.model.PostReactions
 import io.github.nodyssey.model.ReactionAction
@@ -163,6 +165,7 @@ import io.github.nodyssey.ui.compare.ReportOriginFloor
 import io.github.nodyssey.ui.composer.FloorReference
 import io.github.nodyssey.ui.composer.ReplyComposerHost
 import io.github.nodyssey.ui.composer.ReplyComposerViewModel
+import io.github.nodyssey.ui.duo.gaps.DuoRulingsSheet
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.action_back
 import io.github.nodyssey.ui.resources.action_cancel
@@ -179,6 +182,11 @@ import io.github.nodyssey.ui.resources.chicken_dialog_title
 import io.github.nodyssey.ui.resources.dislike_dialog_body
 import io.github.nodyssey.ui.resources.dislike_dialog_confirm
 import io.github.nodyssey.ui.resources.dislike_dialog_title
+import io.github.nodyssey.ui.resources.duo_nav_blacklist_add
+import io.github.nodyssey.ui.resources.duo_nav_blacklist_remove
+import io.github.nodyssey.ui.resources.duo_nav_friend_add
+import io.github.nodyssey.ui.resources.duo_nav_friend_remove
+import io.github.nodyssey.ui.resources.duo_nav_rulings_action
 import io.github.nodyssey.ui.resources.post_all_replies
 import io.github.nodyssey.ui.resources.post_author_empty
 import io.github.nodyssey.ui.resources.post_author_replies
@@ -335,6 +343,8 @@ fun PostDetailRoute(
     /** 分享为图片's hand-off to the platform; null hides the row. See [PostDetailScreen]. */
     shareImage: (suspend (ImageBitmap, String?) -> Boolean)? = null,
     lotteryContent: @Composable (PostContent, String, Boolean) -> Unit = { _, _, _ -> },
+    duoGapsStore: DuoGapsStore? = null,
+    duoRulingsRepository: DuoRulingsRepository? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     LaunchedEffect(state.hasContent, state.totalPages, state.lastFloor, state.isLoading, state.isRefreshing) {
@@ -403,6 +413,8 @@ fun PostDetailRoute(
         lotteryContent = {
             state.body?.takeIf { !it.isBlocked || state.showBlockedContent }?.let { lotteryContent(it, state.title, state.isSignedIn) }
         },
+        duoGapsStore = duoGapsStore,
+        duoRulingsRepository = duoRulingsRepository,
         modifier = modifier,
     )
 
@@ -528,7 +540,11 @@ fun PostDetailScreen(
      */
     shareImage: (suspend (ImageBitmap, String?) -> Boolean)? = null,
     lotteryContent: @Composable () -> Unit = {},
+    duoGapsStore: DuoGapsStore? = null,
+    duoRulingsRepository: DuoRulingsRepository? = null,
 ) {
+    LaunchedEffect(duoGapsStore) { duoGapsStore?.load() }
+    var duoRulingsUsername by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
     val readingControlsHeight = if (state.hasContent && !replyOpen) bottomBarClearance() else 0.dp
     ReportOverlayBottomClearance(readingControlsHeight)
@@ -1194,7 +1210,19 @@ fun PostDetailScreen(
             } else {
                 null
             },
+            duoGapsStore = duoGapsStore,
+            onInspectRulings = if (duoRulingsRepository != null) ({ name -> duoRulingsUsername = name }) else null,
+            duoActionScope = scope,
         )
+    }
+    duoRulingsUsername?.let { targetName ->
+        duoRulingsRepository?.let { repo ->
+            DuoRulingsSheet(
+                username = targetName,
+                repository = repo,
+                onDismiss = { duoRulingsUsername = null },
+            )
+        }
     }
     state.pinConfirmation?.let { target ->
         CommentPinDialog(target.pinned, onDismissCommentPin, onConfirmCommentPin)
@@ -3794,10 +3822,14 @@ private fun FloorActionSheet(
     /** 分享为图片; null where this platform has no share sheet, or while one is already being drawn. */
     onShareImage: (() -> Unit)? = null,
     onPin: (() -> Unit)? = null,
+    duoGapsStore: DuoGapsStore? = null,
+    onInspectRulings: ((String) -> Unit)? = null,
+    duoActionScope: kotlinx.coroutines.CoroutineScope? = null,
 ) {
     val copy = rememberClipboardCopy()
     val copied = stringResource(Res.string.post_body_copied)
     val notes = LocalUserNotes.current
+    val sheetScope = duoActionScope ?: rememberCoroutineScope()
     PlazaSheet(
         onDismiss = onDismiss,
         sheetState =
@@ -3885,6 +3917,56 @@ private fun FloorActionSheet(
                                 notes.edit(uid, content.authorName)
                             },
                         )
+                    }
+                    if (!content.isMine && content.authorName.isNotBlank()) {
+                        onInspectRulings?.let { inspect ->
+                            add(
+                                Triple(PlazaIcons.Gavel, stringResource(Res.string.duo_nav_rulings_action)) {
+                                    inspect(content.authorName)
+                                },
+                            )
+                        }
+                        duoGapsStore?.let { store ->
+                            val relations = store.relations.value
+                            val isFriend = relations.friends.containsKey(content.authorName)
+                            val isBlacklisted = relations.blacklist.containsKey(content.authorName)
+                            add(
+                                Triple(
+                                    PlazaIcons.Shield,
+                                    stringResource(
+                                        if (isFriend) Res.string.duo_nav_friend_remove else Res.string.duo_nav_friend_add,
+                                    ),
+                                ) {
+                                    sheetScope.launch {
+                                        if (isFriend) {
+                                            store.removeFriend(content.authorName)
+                                        } else {
+                                            store.addOrUpdateFriend(username = content.authorName, remark = "")
+                                        }
+                                    }
+                                },
+                            )
+                            add(
+                                Triple(
+                                    PlazaIcons.VisibilityOff,
+                                    stringResource(
+                                        if (isBlacklisted) Res.string.duo_nav_blacklist_remove else Res.string.duo_nav_blacklist_add,
+                                    ),
+                                ) {
+                                    sheetScope.launch {
+                                        if (isBlacklisted) {
+                                            store.removeBlacklist(content.authorName)
+                                        } else {
+                                            store.addOrUpdateBlacklist(
+                                                username = content.authorName,
+                                                remark = "",
+                                                userId = content.authorUid?.toString(),
+                                            )
+                                        }
+                                    }
+                                },
+                            )
+                        }
                     }
                 }
             Column {

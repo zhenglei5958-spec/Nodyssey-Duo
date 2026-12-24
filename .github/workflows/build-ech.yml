@@ -22,6 +22,7 @@ concurrency:
 
 jobs:
   legacy-ech:
+    if: github.repository == 'weishiair/nodyssey'
     name: ECH on Android API ${{ matrix.api }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -73,6 +74,7 @@ jobs:
         run: ./gradlew --stop
 
   build:
+    if: github.repository == 'weishiair/nodyssey'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:

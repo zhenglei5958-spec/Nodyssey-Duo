@@ -17,6 +17,7 @@ permissions:
 
 jobs:
   stale:
+    if: github.repository == 'weishiair/nodyssey'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/stale@v11

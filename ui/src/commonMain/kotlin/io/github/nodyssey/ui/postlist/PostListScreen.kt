@@ -103,6 +103,11 @@ import io.github.nodyssey.data.Board
 import io.github.nodyssey.data.FeedPost
 import io.github.nodyssey.data.OfflineFirstPostRepository
 import io.github.nodyssey.data.settings.DisplayDensity
+import io.github.nodyssey.duo.gaps.DuoBlacklistMode
+import io.github.nodyssey.duo.gaps.DuoGapsStore
+import io.github.nodyssey.duo.gaps.DuoKeywordAction
+import io.github.nodyssey.duo.gaps.DuoRuleScope
+import io.github.nodyssey.duo.gaps.DuoTextRange
 import io.github.nodyssey.model.FeedSort
 import io.github.nodyssey.model.PostSummary
 import io.github.nodyssey.ui.common.BoardTag
@@ -155,6 +160,13 @@ import io.github.nodyssey.ui.common.siteTimeLabel
 import io.github.nodyssey.ui.common.snackbarDuration
 import io.github.nodyssey.ui.common.webViewUrl
 import io.github.nodyssey.ui.common.withoutBottom
+import io.github.nodyssey.ui.duo.DuoAuthorRelationBadges
+import io.github.nodyssey.ui.duo.gaps.DuoBlacklistFoldBar
+import io.github.nodyssey.ui.duo.gaps.DuoKeywordFoldBar
+import io.github.nodyssey.ui.duo.gaps.buildDuoHighlightedText
+import io.github.nodyssey.ui.duo.gaps.duoAuthorNameColor
+import io.github.nodyssey.ui.duo.gaps.duoHighlightContainerColor
+import io.github.nodyssey.ui.duo.gaps.duoShouldHidePostRow
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.action_create_post
 import io.github.nodyssey.ui.resources.action_refresh
@@ -203,6 +215,7 @@ import io.github.plaza.designsys.component.rememberPlatformHaptics
 import io.github.plaza.designsys.component.rememberReadingFlingBehavior
 import io.github.plaza.designsys.component.tonalTagTextStyle
 import io.github.plaza.designsys.theme.LocalLiquidGlassBackdrop
+import io.github.plaza.designsys.theme.LocalPlazaDarkTheme
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.PlazaTheme
 import io.github.plaza.designsys.theme.Sizes
@@ -240,6 +253,8 @@ fun PostListRoute(
     onAccountClick: () -> Unit = {},
     onNavigationBarHiddenChanged: (Boolean) -> Unit = {},
     reselectRequests: Int = 0,
+    duoGapsStore: DuoGapsStore? = null,
+    duoMyRank: Int? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     PostListScreen(
@@ -266,6 +281,8 @@ fun PostListRoute(
         modifier = modifier,
         onNavigationBarHiddenChanged = onNavigationBarHiddenChanged,
         reselectRequests = reselectRequests,
+        duoGapsStore = duoGapsStore,
+        duoMyRank = duoMyRank,
     )
 }
 
@@ -323,7 +340,10 @@ fun PostListScreen(
      * lets two taps in a row read as two requests without the host having to clear a flag afterwards.
      */
     reselectRequests: Int = 0,
+    duoGapsStore: DuoGapsStore? = null,
+    duoMyRank: Int? = null,
 ) {
+    LaunchedEffect(duoGapsStore) { duoGapsStore?.load() }
     /*
      * 左右滑动切换板块.
      *
@@ -893,6 +913,8 @@ fun PostListScreen(
                     navigationBarScrollConnection = navigationBarScrollConnection,
                     topBarScrollBehavior = topBarScrollBehavior,
                     bottomInset = bottomInset,
+                    duoGapsStore = duoGapsStore,
+                    duoMyRank = duoMyRank,
                 )
             }
 
@@ -984,7 +1006,16 @@ private fun BoardFeed(
     topBarScrollBehavior: TopAppBarScrollBehavior,
     /** The bottom bar's height, which the list scrolls under rather than stopping at. */
     bottomInset: Dp,
+    duoGapsStore: DuoGapsStore? = null,
+    duoMyRank: Int? = null,
 ) {
+    // Subscribe once per board list so rule/relation updates recompose rows immediately.
+    duoGapsStore?.let { store ->
+        store.keywordFilterEnabled.collectAsStateWithLifecycle()
+        store.keywordRules.collectAsStateWithLifecycle()
+        store.lowLevelHideEnabled.collectAsStateWithLifecycle()
+        store.relations.collectAsStateWithLifecycle()
+    }
     // Save the source row across navigation so the return can match it without registering every row.
     var transitionPostId by rememberSaveable(board.slug, sort) { mutableStateOf<Long?>(null) }
     val refreshPosts =
@@ -1106,6 +1137,8 @@ private fun BoardFeed(
                                         onPostClick(post)
                                     },
                                     sharedWithThread = sharedWithThread && post.summary.postId == transitionPostId,
+                                    duoGapsStore = duoGapsStore,
+                                    duoMyRank = duoMyRank,
                                 )
                         }
                     }
@@ -1735,8 +1768,48 @@ internal fun PostRow(
      * moment is a state the shared-element machinery has no answer for.
      */
     sharedWithThread: Boolean = false,
+    duoGapsStore: DuoGapsStore? = null,
+    duoMyRank: Int? = null,
 ) {
     val summary = post.summary
+    if (duoGapsStore != null && duoShouldHidePostRow(duoGapsStore, summary.title, summary.authorName, summary.lockLevel, duoMyRank)) {
+        return
+    }
+    val relations = duoGapsStore?.relations?.value
+    val keywordMatch = duoGapsStore?.evaluateContent(
+        text = summary.title,
+        scope = DuoRuleScope.POST_LIST_TITLE,
+        authorUsername = summary.authorName,
+    )
+    val blacklistEntry = duoGapsStore?.relationStore?.activeBlacklistEntryFor(summary.authorName)
+    val friendEntry = if (relations?.settings?.friendsEnabled == true) relations.friends[summary.authorName] else null
+    val highlightColorHex = keywordMatch?.matchedRules?.firstOrNull {
+        it.normalizedAction() == DuoKeywordAction.HIGHLIGHT && !it.color.isNullOrBlank()
+    }?.color
+    val foldByBlacklist = blacklistEntry?.mode == DuoBlacklistMode.FOLD
+    val foldByKeyword = keywordMatch?.isFolded == true
+    var duoExpanded by rememberSaveable(summary.postId) { mutableStateOf(false) }
+    if ((foldByBlacklist || foldByKeyword) && !duoExpanded) {
+        if (foldByBlacklist && blacklistEntry != null) {
+            DuoBlacklistFoldBar(
+                username = summary.authorName,
+                remark = blacklistEntry.remark,
+                expanded = false,
+                onToggle = { duoExpanded = true },
+                modifier = modifier,
+            )
+        } else if (keywordMatch != null) {
+            DuoKeywordFoldBar(
+                matchedPatterns = keywordMatch.matchedRules
+                    .filter { it.normalizedAction() == DuoKeywordAction.FOLD }
+                    .map { it.pattern },
+                expanded = false,
+                onToggle = { duoExpanded = true },
+                modifier = modifier,
+            )
+        }
+        return
+    }
     val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
     if (summary.isPinned) {
         PinnedRow(summary.title, onClick, modifier, compact = compact)
@@ -1749,14 +1822,26 @@ internal fun PostRow(
             modifier = modifier,
             showAwardBadge = showAwardBadge,
             sharedWithThread = sharedWithThread,
+            duoGapsStore = duoGapsStore,
+            duoHighlighted = keywordMatch?.isHighlighted == true,
+            duoHighlightRanges = keywordMatch?.highlightRanges.orEmpty(),
+            duoHighlightColorHex = highlightColorHex,
+            duoAuthorColorHex = if (friendEntry != null) relations?.settings?.friendsHighlightHex else null,
+            duoIsFriend = friendEntry != null,
+            duoIsBlacklistedMarked = blacklistEntry?.mode == DuoBlacklistMode.MARK,
         )
         return
+    }
+    val cardContainerColor = if (keywordMatch?.isHighlighted == true) {
+        duoHighlightContainerColor()
+    } else {
+        readMarkCardColor(post.isRead)
     }
     LayerCard(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
         // 已读标记: the card's own fill, so the state is a block rather than one line of quieter text.
-        containerColor = readMarkCardColor(post.isRead),
+        containerColor = cardContainerColor,
         contentPadding = PostCardPadding,
         verticalArrangement = Arrangement.spacedBy(PostCardLineGap),
         selected = LocalSelectedPostId.current == summary.postId,
@@ -1781,13 +1866,19 @@ internal fun PostRow(
                 Text(
                     text = summary.authorName,
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = duoAuthorNameColor(
+                        isFriend = friendEntry != null,
+                        isBlacklistedMarked = blacklistEntry?.mode == DuoBlacklistMode.MARK,
+                        friendHighlightHex = relations?.settings?.friendsHighlightHex,
+                        darkTheme = LocalPlazaDarkTheme.current,
+                    ) ?: MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .weight(1f, fill = false)
                         .thenIf(sharedWithThread) { Modifier.sharedThreadAuthor(summary.postId, THREAD_ORIGIN_FEED) },
                 )
+                DuoAuthorRelationBadges(duoGapsStore, summary.authorName)
                 UserNoteTag(summary.authorUid, Modifier.weight(1f, fill = false))
                 BoardTag(
                     title = summary.categoryTitle,
@@ -1798,7 +1889,11 @@ internal fun PostRow(
             PostBadges(summary, showAward = showAwardBadge)
         }
         Text(
-            text = summary.title,
+            text = buildDuoHighlightedText(
+                text = summary.title,
+                ranges = keywordMatch?.highlightRanges.orEmpty(),
+                highlightColorHex = highlightColorHex,
+            ),
             style = postCardTitleStyle(),
             color = readMarkTitleColor(post.isRead),
             fontWeight = readMarkTitleWeight(post.isRead),
@@ -1875,6 +1970,13 @@ private fun CompactPostRow(
     modifier: Modifier = Modifier,
     showAwardBadge: Boolean = true,
     sharedWithThread: Boolean = false,
+    duoGapsStore: DuoGapsStore? = null,
+    duoHighlighted: Boolean = false,
+    duoHighlightRanges: List<DuoTextRange> = emptyList(),
+    duoHighlightColorHex: String? = null,
+    duoAuthorColorHex: String? = null,
+    duoIsFriend: Boolean = false,
+    duoIsBlacklistedMarked: Boolean = false,
 ) {
     val summary = post.summary
     val titleStyle = compactPostTitleStyle()
@@ -1883,14 +1985,18 @@ private fun CompactPostRow(
     LayerCard(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
-        containerColor = readMarkCardColor(post.isRead),
+        containerColor = if (duoHighlighted) duoHighlightContainerColor() else readMarkCardColor(post.isRead),
         contentPadding = CompactPostCardPadding,
         verticalArrangement = Arrangement.spacedBy(CompactPostCardLineGap),
         selected = LocalSelectedPostId.current == summary.postId,
     ) {
         Box(Modifier.fillMaxWidth().height(titleLine), contentAlignment = Alignment.CenterStart) {
             Text(
-                text = summary.title,
+                text = buildDuoHighlightedText(
+                    text = summary.title,
+                    ranges = duoHighlightRanges,
+                    highlightColorHex = duoHighlightColorHex,
+                ),
                 style = titleStyle,
                 color = readMarkTitleColor(post.isRead),
                 fontWeight = readMarkTitleWeight(post.isRead),
@@ -1921,7 +2027,12 @@ private fun CompactPostRow(
                 Text(
                     text = summary.authorName,
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = duoAuthorNameColor(
+                        isFriend = duoIsFriend,
+                        isBlacklistedMarked = duoIsBlacklistedMarked,
+                        friendHighlightHex = duoAuthorColorHex,
+                        darkTheme = LocalPlazaDarkTheme.current,
+                    ) ?: MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier =
@@ -1929,6 +2040,7 @@ private fun CompactPostRow(
                         .weight(1f, fill = false)
                         .thenIf(sharedWithThread) { Modifier.sharedThreadAuthor(summary.postId, THREAD_ORIGIN_FEED) },
                 )
+                DuoAuthorRelationBadges(duoGapsStore, summary.authorName)
                 UserNoteTag(summary.authorUid, Modifier.weight(1f, fill = false))
                 CompactBoardDot(
                     title = summary.categoryTitle,

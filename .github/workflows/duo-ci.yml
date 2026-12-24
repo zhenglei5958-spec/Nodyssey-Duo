@@ -1,0 +1,188 @@
+name: Duo CI
+
+on:
+  push:
+    branches: [main, duo-main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      low_ram_runner:
+        description: Tune JVM heap (-Xmx3072m --max-workers=2) for 7 GB private runners
+        type: boolean
+        default: false
+      run_emulator:
+        description: Also run API 36 emulator tests (adds ~10 min)
+        type: boolean
+        default: false
+
+concurrency:
+  group: duo-ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/duo-main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GRADLE_OPTS: ${{ inputs.low_ram_runner && '-Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=1536m -Dfile.encoding=UTF-8"' || '' }}
+      GRADLE_ARGS: ${{ inputs.low_ram_runner && '--max-workers=2' || '' }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check repository license hygiene (no bundled proprietary scripts)
+        shell: bash
+        run: |
+          hits=$(git ls-files | grep -iE 'nodeseek-duo|layui' || true)
+          if [ -n "$hits" ]; then
+            echo "$hits"
+            echo "::error::Proprietary script or Layui bundle detected in repo. Remove to preserve GPL-3.0 compliance." >&2
+            exit 1
+          fi
+          js_hits=$(git ls-files '*.js' | xargs -r grep -liE 'All rights reserved|用蚊香买榄菊|RocAtlas/nodeseek-duo' || true)
+          if [ -n "$js_hits" ]; then
+            echo "$js_hits"
+            echo "::error::Proprietary userscript content detected in tracked *.js file(s)." >&2
+            exit 1
+          fi
+          echo "License hygiene check passed."
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # Pinned to v5 (MIT license, enhanced caching on Node 24) to match upstream ci.yml.
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/duo-main' }}
+
+      - name: Ensure Android SDK 37.1 is available
+        shell: bash
+        run: |
+          if [ ! -d "$ANDROID_HOME/platforms/android-37.1" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-37.1"
+          fi
+
+      - name: Check formatting
+        run: ./gradlew spotlessCheck $GRADLE_ARGS
+
+      # Exact task names across modules:
+      # - :app -> testDebugUnitTest
+      # - :shared, :ui, :designsys, :richtext (KMP) -> testAndroidHostTest, jvmTest
+      # - :gallery (JVM) -> jvmTest
+      - name: Unit tests
+        run: ./gradlew testDebugUnitTest testAndroidHostTest jvmTest $GRADLE_ARGS
+
+      - name: Release helper script tests
+        run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
+
+      - name: Android lint
+        run: |
+          if [ "${{ inputs.low_ram_runner }}" = "true" ]; then ./gradlew --stop; fi
+          ./gradlew :app:lintDebug $GRADLE_ARGS
+          if [ "${{ inputs.low_ram_runner }}" = "true" ]; then ./gradlew --stop; fi
+
+      - name: Assemble debug APK
+        run: ./gradlew :app:assembleDebug $GRADLE_ARGS
+
+      - name: Check Room schemas are committed
+        run: |
+          pending=$(git status --porcelain -uall -- '*/schemas/*')
+          if [ -n "$pending" ]; then
+            echo "$pending"
+            git diff -- '*/schemas/*'
+            echo "::error::The generated Room schema differs from the committed one." >&2
+            exit 1
+          fi
+
+      - name: Check no two modules declare the same res/values resource
+        run: |
+          declared=$(for dir in */src/*/res/values*; do
+            [ -d "$dir" ] || continue
+            module="${dir%%/*}"
+            grep -rhoE '<[a-z-]+ +name="[^"]+"' "$dir" \
+              | sed -E 's/^<([a-z-]+) +name="([^"]+)".*/\1 \2/' \
+              | grep -v '^item ' \
+              | sed "s/^/$module /"
+          done | sort -u)
+          dups=$(echo "$declared" | awk '{print $2, $3}' | sort | uniq -d)
+          if [ -n "$dups" ]; then
+            echo "$declared" | grep -F "$dups"
+            echo "::error::A resource name is declared by more than one module." >&2
+            exit 1
+          fi
+
+      - name: Upload debug APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: nodyssey-duo-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Upload test and lint reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: duo-ci-reports
+          path: |
+            */build/reports/
+            */build/test-results/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  device-test:
+    if: github.event_name == 'workflow_dispatch' && inputs.run_emulator
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-read-only: true
+      - name: Ensure Android SDK 37.1 is available
+        shell: bash
+        run: |
+          if [ ! -d "$ANDROID_HOME/platforms/android-37.1" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-37.1"
+          fi
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run device journeys
+        uses: reactivecircus/android-emulator-runner@v2.38.0
+        with:
+          api-level: 36
+          arch: x86_64
+          profile: pixel_7
+          emulator-options: -no-window -gpu swangle_indirect -noaudio -no-boot-anim -camera-back none
+          script: "./gradlew :app:connectedDebugAndroidTest :smoke:connectedMinifiedAndroidTest || { mkdir -p device-failure-dump; adb root || true; adb pull /data/anr device-failure-dump/anr || true; adb shell dumpsys activity processes > device-failure-dump/dumpsys-processes.txt || true; adb logcat -d > device-failure-dump/logcat-full.txt || true; exit 1; }"
+      - name: Upload device test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: device-test-reports
+          path: |
+            app/build/reports/androidTests/
+            app/build/outputs/androidTest-results/
+            smoke/build/reports/androidTests/
+            smoke/build/outputs/androidTest-results/
+            device-failure-dump/
+          retention-days: 14
+          if-no-files-found: ignore

@@ -18,6 +18,13 @@ import androidx.compose.ui.tooling.preview.Preview
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.about_community_hint
 import io.github.nodyssey.ui.resources.about_community_title
+import io.github.nodyssey.ui.resources.duo_engine_browser_title
+import io.github.nodyssey.ui.resources.duo_engine_manager_title
+import io.github.nodyssey.ui.resources.duo_gap_rules_title
+import io.github.nodyssey.ui.resources.duo_nav_browser_subtitle
+import io.github.nodyssey.ui.resources.duo_nav_manager_subtitle
+import io.github.nodyssey.ui.resources.duo_nav_rules_subtitle
+import io.github.nodyssey.ui.resources.duo_nav_section
 import io.github.nodyssey.ui.resources.mail_entry_hint
 import io.github.nodyssey.ui.resources.mail_title
 import io.github.nodyssey.ui.resources.probe_subtitle
@@ -78,6 +85,9 @@ fun CommunityToolsScreen(
     onMail: () -> Unit = {},
     onVpsCalculator: (() -> Unit)? = null,
     onProbe: (() -> Unit)? = null,
+    onDuoBrowser: (() -> Unit)? = null,
+    onDuoManager: (() -> Unit)? = null,
+    onDuoRules: (() -> Unit)? = null,
 ) {
     val appBarState = rememberOneHandAppBarState()
     Scaffold(
@@ -170,6 +180,57 @@ fun CommunityToolsScreen(
                             last = true,
                             onClick = open,
                         )
+                    }
+                }
+            }
+
+            if (onDuoBrowser != null || onDuoManager != null || onDuoRules != null) {
+                Column {
+                    SectionLabel(stringResource(Res.string.duo_nav_section))
+                    Column {
+                        val rows = buildList<Triple<String, String, () -> Unit>> {
+                            onDuoBrowser?.let {
+                                add(
+                                    Triple(
+                                        stringResource(Res.string.duo_engine_browser_title),
+                                        stringResource(Res.string.duo_nav_browser_subtitle),
+                                        it,
+                                    ),
+                                )
+                            }
+                            onDuoManager?.let {
+                                add(
+                                    Triple(
+                                        stringResource(Res.string.duo_engine_manager_title),
+                                        stringResource(Res.string.duo_nav_manager_subtitle),
+                                        it,
+                                    ),
+                                )
+                            }
+                            onDuoRules?.let {
+                                add(
+                                    Triple(
+                                        stringResource(Res.string.duo_gap_rules_title),
+                                        stringResource(Res.string.duo_nav_rules_subtitle),
+                                        it,
+                                    ),
+                                )
+                            }
+                        }
+                        rows.forEachIndexed { index, (title, subtitle, onClick) ->
+                            GroupedRow(
+                                title = title,
+                                subtitle = subtitle,
+                                icon = when (index) {
+                                    0 -> PlazaIcons.Link
+                                    1 -> PlazaIcons.Code
+                                    else -> PlazaIcons.Shield
+                                },
+                                first = index == 0,
+                                last = index == rows.lastIndex,
+                                onClick = onClick,
+                            )
+                        }
                     }
                 }
             }

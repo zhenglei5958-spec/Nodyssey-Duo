@@ -39,11 +39,11 @@ class CompiledDuoRules internal constructor(
                 val haystack = loweredText ?: text.lowercase().also { loweredText = it }
                 collectLiteralRanges(haystack, entry.literalsLower)
             }
-            if (hits.isEmpty()) continue
+            if (!hits.matched) continue
 
             matched += entry.rule
             if (isHighlightRule) {
-                rawRanges += hits
+                rawRanges += hits.ranges
             } else {
                 suppressAction = when {
                     entry.action == DuoKeywordAction.HIDE -> DuoKeywordAction.HIDE
@@ -68,14 +68,21 @@ class CompiledDuoRules internal constructor(
         )
     }
 
+    private data class RuleMatchHits(
+        val matched: Boolean,
+        val ranges: List<DuoTextRange>,
+    )
+
     private fun collectRegexRanges(
         text: String,
         regex: Regex,
-    ): List<DuoTextRange> {
+    ): RuleMatchHits {
+        var found = false
         val ranges = mutableListOf<DuoTextRange>()
         var match = regex.find(text)
         var guard = 0
         while (match != null && guard < MAX_MATCHES_PER_RULE) {
+            found = true
             val start = match.range.first
             val end = match.range.last + 1
             if (end > start) {
@@ -90,13 +97,13 @@ class CompiledDuoRules internal constructor(
             match = match.next()
             guard++
         }
-        return ranges
+        return RuleMatchHits(matched = found, ranges = ranges)
     }
 
     private fun collectLiteralRanges(
         haystackLower: String,
         needlesLower: List<String>,
-    ): List<DuoTextRange> {
+    ): RuleMatchHits {
         val ranges = mutableListOf<DuoTextRange>()
         for (needle in needlesLower) {
             var from = 0
@@ -110,7 +117,7 @@ class CompiledDuoRules internal constructor(
                 guard++
             }
         }
-        return ranges
+        return RuleMatchHits(matched = ranges.isNotEmpty(), ranges = ranges)
     }
 
     private fun mergeRanges(ranges: List<DuoTextRange>): List<DuoTextRange> {

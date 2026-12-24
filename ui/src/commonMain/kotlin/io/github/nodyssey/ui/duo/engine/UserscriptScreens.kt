@@ -469,18 +469,20 @@ internal fun UserscriptManagerContent(
                             checkingUpdates = true
                             scope.launch {
                                 val res = backend.checkUpdate(script.id, autoInstall = true)
+                                val error = res.error
+                                val remoteVersion = res.remoteVersion
                                 checkingUpdates = false
                                 val msg =
                                     when {
-                                        res.error != null ->
-                                            getString(Res.string.duo_engine_update_failed, res.error)
+                                        error != null ->
+                                            getString(Res.string.duo_engine_update_failed, error)
 
-                                        res.updated && res.remoteVersion != null ->
+                                        res.updated && remoteVersion != null ->
                                             getString(
                                                 Res.string.duo_engine_update_done,
                                                 res.scriptName,
                                                 res.currentVersion,
-                                                res.remoteVersion,
+                                                remoteVersion,
                                             )
 
                                         else ->

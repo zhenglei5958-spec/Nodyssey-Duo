@@ -3830,6 +3830,12 @@ private fun FloorActionSheet(
     val copied = stringResource(Res.string.post_body_copied)
     val notes = LocalUserNotes.current
     val sheetScope = duoActionScope ?: rememberCoroutineScope()
+    val duoRelations =
+        if (duoGapsStore != null) {
+            duoGapsStore.relations.collectAsStateWithLifecycle().value
+        } else {
+            null
+        }
     PlazaSheet(
         onDismiss = onDismiss,
         sheetState =
@@ -3927,7 +3933,7 @@ private fun FloorActionSheet(
                             )
                         }
                         duoGapsStore?.let { store ->
-                            val relations = store.relations.value
+                            val relations = duoRelations ?: return@let
                             val isFriend = relations.friends.containsKey(content.authorName)
                             val isBlacklisted = relations.blacklist.containsKey(content.authorName)
                             add(

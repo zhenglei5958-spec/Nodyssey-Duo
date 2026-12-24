@@ -187,9 +187,9 @@ private fun DuoFoldBar(
 /** Inline badge for local friends. */
 @Composable
 fun DuoFriendBadge(
+    modifier: Modifier = Modifier,
     remark: String = "",
     highlightHex: String? = null,
-    modifier: Modifier = Modifier,
 ) {
     val accent = parseHexColorOrNull(highlightHex) ?: Color(0xFFE08A1E)
     val label = if (remark.isNotBlank()) {
@@ -209,8 +209,8 @@ fun DuoFriendBadge(
 /** Inline outlined badge for blacklisted users in MARK mode. */
 @Composable
 fun DuoBlacklistBadge(
-    remark: String = "",
     modifier: Modifier = Modifier,
+    remark: String = "",
 ) {
     val darkTheme = LocalPlazaDarkTheme.current
     val ink = if (darkTheme) Color(0xFFE0625C) else Color(0xFF8B1C1C)

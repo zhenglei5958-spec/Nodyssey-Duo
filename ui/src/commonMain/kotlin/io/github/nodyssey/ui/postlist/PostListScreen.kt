@@ -106,6 +106,7 @@ import io.github.nodyssey.data.settings.DisplayDensity
 import io.github.nodyssey.duo.gaps.DuoBlacklistMode
 import io.github.nodyssey.duo.gaps.DuoGapsStore
 import io.github.nodyssey.duo.gaps.DuoKeywordAction
+import io.github.nodyssey.duo.gaps.DuoRelationSnapshot
 import io.github.nodyssey.duo.gaps.DuoRuleScope
 import io.github.nodyssey.duo.gaps.DuoTextRange
 import io.github.nodyssey.model.FeedSort
@@ -1010,12 +1011,15 @@ private fun BoardFeed(
     duoMyRank: Int? = null,
 ) {
     // Subscribe once per board list so rule/relation updates recompose rows immediately.
-    duoGapsStore?.let { store ->
-        store.keywordFilterEnabled.collectAsStateWithLifecycle()
-        store.keywordRules.collectAsStateWithLifecycle()
-        store.lowLevelHideEnabled.collectAsStateWithLifecycle()
-        store.relations.collectAsStateWithLifecycle()
-    }
+    val duoRelations: DuoRelationSnapshot? =
+        if (duoGapsStore != null) {
+            duoGapsStore.keywordFilterEnabled.collectAsStateWithLifecycle()
+            duoGapsStore.keywordRules.collectAsStateWithLifecycle()
+            duoGapsStore.lowLevelHideEnabled.collectAsStateWithLifecycle()
+            duoGapsStore.relations.collectAsStateWithLifecycle().value
+        } else {
+            null
+        }
     // Save the source row across navigation so the return can match it without registering every row.
     var transitionPostId by rememberSaveable(board.slug, sort) { mutableStateOf<Long?>(null) }
     val refreshPosts =
@@ -1144,6 +1148,7 @@ private fun BoardFeed(
                                     sharedWithThread = sharedWithThread && post.summary.postId == transitionPostId,
                                     duoGapsStore = duoGapsStore,
                                     duoMyRank = duoMyRank,
+                                    duoRelations = duoRelations,
                                 )
                         }
                     }
@@ -1775,12 +1780,13 @@ internal fun PostRow(
     sharedWithThread: Boolean = false,
     duoGapsStore: DuoGapsStore? = null,
     duoMyRank: Int? = null,
+    duoRelations: DuoRelationSnapshot? = null,
 ) {
     val summary = post.summary
     if (duoGapsStore != null && duoShouldHidePostRow(duoGapsStore, summary.title, summary.authorName, summary.lockLevel, duoMyRank)) {
         return
     }
-    val relations = duoGapsStore?.relations?.value
+    val relations = duoRelations
     val keywordMatch = duoGapsStore?.evaluateContent(
         text = summary.title,
         scope = DuoRuleScope.POST_LIST_TITLE,

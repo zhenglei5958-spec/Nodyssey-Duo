@@ -1,6 +1,7 @@
 package io.github.nodyssey.duo
 
 import android.graphics.Bitmap
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -24,6 +25,7 @@ class UserscriptWebViewClient(
     private val onUrlChanged: (String) -> Unit,
     private val onOpenExternal: (String) -> Unit,
     private val onMainFrameError: (String?) -> Unit,
+    private val onRenderProcessGone: (Boolean) -> Unit = {},
 ) : WebViewClient() {
     @Volatile
     var currentMainFrameUrl: String = ""
@@ -105,6 +107,14 @@ class UserscriptWebViewClient(
         if (request?.isForMainFrame == true) {
             onMainFrameError(error?.description?.toString())
         }
+    }
+
+    override fun onRenderProcessGone(
+        view: WebView?,
+        detail: RenderProcessGoneDetail?,
+    ): Boolean {
+        onRenderProcessGone(detail?.didCrash() == true)
+        return true
     }
 
     private fun injectPhase(

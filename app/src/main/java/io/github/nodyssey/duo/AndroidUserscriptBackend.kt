@@ -13,6 +13,7 @@ import android.provider.MediaStore
 import android.util.Log
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -277,6 +278,7 @@ class AndroidUserscriptBackend(
         var popupTransport by remember { mutableStateOf<Message?>(null) }
         var jsDialog by remember { mutableStateOf<UserscriptJsDialogRequest?>(null) }
         var pendingFileRequest by remember { mutableStateOf<UserscriptFileChooserRequest?>(null) }
+        var rendererCrashed by remember { mutableStateOf(false) }
 
         val menuCommands by activeMenuCommands.collectAsState()
 
@@ -355,8 +357,8 @@ class AndroidUserscriptBackend(
 
         val routeHolder = remember { arrayOfNulls<WebViewRequestRoute.Session>(1) }
         val urlHolder = remember { AtomicReference(initialUrl) }
-        val jsBridge =
-            remember {
+        val jsBridge: UserscriptJsBridge =
+            remember<UserscriptJsBridge> {
                 UserscriptJsBridge(
                     store = store,
                     httpBridge = httpBridge,
@@ -553,14 +555,23 @@ class AndroidUserscriptBackend(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            TextButton(onClick = { webViewRef?.reload() }) {
+                            TextButton(
+                                onClick = {
+                                    if (rendererCrashed) {
+                                        errorText = null
+                                        rendererCrashed = false
+                                    } else {
+                                        webViewRef?.reload()
+                                    }
+                                },
+                            ) {
                                 Text(stringResource(Res.string.duo_engine_reload))
                             }
                         }
                     }
                 }
 
-                if (networkState != WebViewNetworkState.Applying) {
+                if (networkState != WebViewNetworkState.Applying && !rendererCrashed) {
                     AndroidView(
                         modifier = Modifier.fillMaxSize().weight(1f),
                         factory = { ctx ->
@@ -581,7 +592,7 @@ class AndroidUserscriptBackend(
                                 val session = WebViewRequestRoute.prepare(this)
                                 routeHolder[0] = session
 
-                                addJavascriptInterface(jsBridge, UserscriptJsBridge.BRIDGE_NAME)
+                                attachJavascriptBridge(this, jsBridge)
                                 webViewClient =
                                     UserscriptWebViewClient(
                                         store = store,
@@ -593,6 +604,13 @@ class AndroidUserscriptBackend(
                                         },
                                         onOpenExternal = { external -> currentOnOpenExternal(external) },
                                         onMainFrameError = { err -> errorText = err },
+                                        onRenderProcessGone = { didCrash ->
+                                            routeHolder[0]?.release()
+                                            routeHolder[0] = null
+                                            webViewRef = null
+                                            rendererCrashed = true
+                                            errorText = if (didCrash) "Renderer crashed" else "Renderer stopped"
+                                        },
                                     )
                                 webChromeClient =
                                     UserscriptWebChromeClient(
@@ -799,6 +817,14 @@ class AndroidUserscriptBackend(
                                                 true
                                             }
                                         }
+
+                                        override fun onRenderProcessGone(
+                                            view: WebView?,
+                                            detail: RenderProcessGoneDetail?,
+                                        ): Boolean {
+                                            onDismiss()
+                                            return true
+                                        }
                                     }
                                 webChromeClient =
                                     object : WebChromeClient() {
@@ -927,6 +953,17 @@ class AndroidUserscriptBackend(
         }
     }
 
+    // Concrete parameter type so Android Lint verifies @JavascriptInterface methods directly.
+    private fun attachJavascriptBridge(
+        view: WebView,
+        bridge: UserscriptJsBridge,
+    ) {
+        view.addJavascriptInterface(bridge, UserscriptJsBridge.BRIDGE_NAME)
+    }
+
+    // JavaScript is required by the forum web app and user-installed userscripts; protected by
+    // MIXED_CONTENT_NEVER_ALLOW, allowFileAccess = false, and closure-scoped secret verification.
+    @SuppressLint("SetJavaScriptEnabled")
     private fun configureForumSettings(view: WebView) {
         view.settings.apply {
             javaScriptEnabled = true
@@ -942,6 +979,9 @@ class AndroidUserscriptBackend(
         }
     }
 
+    // JavaScript is required for in-app login popups (e.g. NodeImage); isolated with no
+    // @JavascriptInterface, allowFileAccess = false, and MIXED_CONTENT_NEVER_ALLOW.
+    @SuppressLint("SetJavaScriptEnabled")
     private fun configurePopupSettings(view: WebView) {
         view.settings.apply {
             javaScriptEnabled = true

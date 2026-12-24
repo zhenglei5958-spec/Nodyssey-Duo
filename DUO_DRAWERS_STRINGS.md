@@ -29,8 +29,8 @@
     <string name="duo_hot_title">今日热榜</string>
     <string name="duo_hot_subtitle">基于近期公开帖子热度排序</string>
     <string name="duo_hot_tab_today">24h 热榜</string>
-    <string name="duo_hot_tab_day_latest">日帖讨论</string>
-    <string name="duo_hot_tab_week">周帖排行</string>
+    <string name="duo_hot_tab_day_latest">日帖</string>
+    <string name="duo_hot_tab_week">周帖</string>
     <string name="duo_hot_loading">正在计算热度榜单…</string>
     <string name="duo_hot_empty">该时间窗暂无热门帖子</string>
     <string name="duo_hot_error">热榜加载失败，点击重试</string>
@@ -66,8 +66,8 @@
     <string name="duo_hot_title">Hot List</string>
     <string name="duo_hot_subtitle">Ranked from recent public threads</string>
     <string name="duo_hot_tab_today">24h Hot</string>
-    <string name="duo_hot_tab_day_latest">Day Active</string>
-    <string name="duo_hot_tab_week">7d Top</string>
+    <string name="duo_hot_tab_day_latest">Day</string>
+    <string name="duo_hot_tab_week">Week</string>
     <string name="duo_hot_loading">Ranking hot threads…</string>
     <string name="duo_hot_empty">No trending threads in this window</string>
     <string name="duo_hot_error">Failed to load hot list, tap to retry</string>
@@ -103,8 +103,8 @@
     <string name="duo_hot_title">今日熱榜</string>
     <string name="duo_hot_subtitle">依近期公開帖子熱度排序</string>
     <string name="duo_hot_tab_today">24h 熱榜</string>
-    <string name="duo_hot_tab_day_latest">日帖討論</string>
-    <string name="duo_hot_tab_week">週帖排行</string>
+    <string name="duo_hot_tab_day_latest">日帖</string>
+    <string name="duo_hot_tab_week">週帖</string>
     <string name="duo_hot_loading">正在計算熱度榜單…</string>
     <string name="duo_hot_empty">該時間窗暫無熱門帖子</string>
     <string name="duo_hot_error">熱榜載入失敗，點擊重試</string>
@@ -155,6 +155,7 @@ fun DuoHomeDualDrawerHost(
     hotFeedRepository: DuoHotFeedRepository?,
     onOpenPost: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    onDrawerProgressChange: (Float) -> Unit = {},
     content: @Composable () -> Unit,
 )
 

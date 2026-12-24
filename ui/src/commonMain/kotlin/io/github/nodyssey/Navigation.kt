@@ -34,6 +34,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -250,6 +252,8 @@ fun MainNavigation(
      * Transient by design: rotation should not restore a navigation bar hidden by an old gesture.
      */
     var tabBarHiddenByScroll by remember { mutableStateOf(false) }
+    var homeDrawerProgress by remember { mutableFloatStateOf(0f) }
+    var backTransitionBusy by remember { mutableStateOf(false) }
 
     /*
      * Tapping 首页 while already on 首页 is the platform's "back to the top" gesture, and here it also
@@ -324,6 +328,9 @@ fun MainNavigation(
     val showNavigationSuite =
         (atTabRoot && (!tabBarHiddenByScroll || isListDetailExpanded || touchExploration)) ||
             (isListDetailExpanded && paneRoleOf(topPage) != null)
+    LaunchedEffect(currentTab, showNavigationSuite) {
+        if (currentTab != TopLevelDestination.HOME || !showNavigationSuite) homeDrawerProgress = 0f
+    }
     val navigationSuiteState = rememberNavigationSuiteScaffoldState()
     LaunchedEffect(showNavigationSuite) {
         if (showNavigationSuite) navigationSuiteState.show() else navigationSuiteState.hide()
@@ -454,6 +461,7 @@ fun MainNavigation(
             isListDetailExpanded = { currentListDetailExpanded },
             sharedThreadTransitions = { sharedThreadTransitions },
             onTabBarHiddenByScroll = { tabBarHiddenByScroll = it },
+            onHomeDrawerProgressChange = { progress -> homeDrawerProgress = progress.coerceIn(0f, 1f) },
             selectTab = { currentTab = it },
             scope = scope,
             pendingComposerShare = pendingComposerShare,
@@ -701,11 +709,11 @@ fun MainNavigation(
         // can crash HWUI in an offscreen layer. Stop before the page enters and resume once its
         // outgoing scene is disposed. Backdrop 2.0.1 has no way to exclude a descendant from capture.
         val webPageVisible = entries.lastOrNull()?.metadata?.get(WebPageKey) == true || composedWebPages.intValue > 0
-        // Disable the full-screen nav capture while the bottom bar is leaving so page push
-        // transitions do not blur and refract two overlapping screens at once.
+        // Defer full-screen nav capture while a predictive-back card flight or bottom bar hide is
+        // active so release frames never allocate an offscreen layer + blur simultaneously.
         val navBackdrop = rememberLiquidGlassBackdrop(
             layers.page,
-            enabled = !webPageVisible && layers.backdropGlass && (
+            enabled = !webPageVisible && !backTransitionBusy && layers.backdropGlass && (
                 bottomBarVisibility.targetState ||
                     clipboardSnackbar.currentSnackbarData != null ||
                     composedNotices > 0
@@ -766,6 +774,7 @@ fun MainNavigation(
                             sceneStrategies = listOf(listDetailSceneStrategy),
                             sharedTransitionScope = this@SharedTransitionLayout,
                             sharedThreadTransitions = sharedThreadTransitions,
+                            onBackTransitionActiveChange = { backTransitionBusy = it },
                             onBack = navigateBack,
                         )
                     }
@@ -774,7 +783,15 @@ fun MainNavigation(
             CompositionLocalProvider(LocalLiquidGlassBackdrop provides navBackdrop) {
                 FloatingBottomBarVisibility(
                     visibleState = bottomBarVisibility,
-                    modifier = Modifier.align(Alignment.BottomCenter),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .graphicsLayer {
+                            // Read inside the layer phase so sliding Home's side drawers moves the
+                            // main bar down 1:1 with zero recomposition per frame.
+                            val p = if (currentTab == TopLevelDestination.HOME) homeDrawerProgress else 0f
+                            translationY = size.height * p
+                            alpha = 1f - p
+                        },
                 ) {
                     FloatingBottomNavigationBar(
                         current = currentTab,
@@ -944,6 +961,7 @@ internal fun destinationProvider(
             isListDetailExpanded = dependencies.isListDetailExpanded,
             sharedThreadTransitions = dependencies.sharedThreadTransitions,
             onTabBarHiddenByScroll = dependencies.onTabBarHiddenByScroll,
+            onHomeDrawerProgressChange = dependencies.onHomeDrawerProgressChange,
             openExternalUrl = dependencies.openExternalUrl,
             openWebUrl = openWebUrl,
             openSpace = openSpace,

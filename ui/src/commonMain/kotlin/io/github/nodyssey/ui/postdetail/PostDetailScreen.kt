@@ -267,12 +267,13 @@ import io.github.plaza.designsys.component.AvatarShape
 import io.github.plaza.designsys.component.BadgeChip
 import io.github.plaza.designsys.component.BadgeTone
 import io.github.plaza.designsys.component.GlassAction
-import io.github.plaza.designsys.component.GlassDropdownMenu
 import io.github.plaza.designsys.component.GlassMenuAction
 import io.github.plaza.designsys.component.GroupedListItem
 import io.github.plaza.designsys.component.LayerCard
 import io.github.plaza.designsys.component.LayerCardGap
 import io.github.plaza.designsys.component.LayerPageGutter
+import io.github.plaza.designsys.component.LiquidGlassMenuItem
+import io.github.plaza.designsys.component.LiquidGlassPopupMenu
 import io.github.plaza.designsys.component.LoadingState
 import io.github.plaza.designsys.component.MetaText
 import io.github.plaza.designsys.component.PlazaIcon
@@ -1575,6 +1576,7 @@ private fun DetailTopBar(
     val shareLabel = stringResource(Res.string.action_share)
     val layers = LocalPlazaLayers.current
     val darkTheme = LocalPlazaDarkTheme.current
+    val eink = LocalEinkMode.current
     val backdrop = LocalLiquidGlassBackdrop.current
 
     val nativeMenu = buildList {
@@ -1762,10 +1764,19 @@ private fun DetailTopBar(
                                             modifier = Modifier.size(TopBarIconSize),
                                         )
                                     }
-                                    GlassDropdownMenu(
+                                    LiquidGlassPopupMenu(
                                         expanded = menuOpen,
                                         onDismissRequest = { menuOpen = false },
-                                        actions = nativeMenu,
+                                        items = nativeMenu.map { action ->
+                                            LiquidGlassMenuItem(
+                                                label = action.label,
+                                                icon = action.icon,
+                                                enabled = action.enabled,
+                                                selected = action.selected,
+                                                onClick = action.onClick,
+                                            )
+                                        },
+                                        eink = eink,
                                     )
                                 }
                             }

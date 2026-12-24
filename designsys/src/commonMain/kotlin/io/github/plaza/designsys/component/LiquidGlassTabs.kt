@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
@@ -235,7 +236,7 @@ fun LiquidGlassBottomTabs(
                     shape = { FloatingCapsuleShape },
                     effects = {
                         vibrancy()
-                        blur(8.dp.toPx())
+                        blur(20.dp.toPx())
                         if (isRuntimeShaderSupported()) {
                             lens(
                                 refractionHeight = 24.dp.toPx(),
@@ -251,7 +252,36 @@ fun LiquidGlassBottomTabs(
                         scaleX = scale
                         scaleY = scale
                     },
-                    onDrawSurface = { drawRect(containerColor) },
+                    onDrawSurface = {
+                        drawRect(containerColor)
+                        if (hasSelection) {
+                            val padPx = BarInnerPadding.toPx()
+                            val innerW = (size.width - padPx * 2f).coerceAtLeast(1f)
+                            val innerH = (size.height - padPx * 2f).coerceAtLeast(1f)
+                            val slotW = innerW / tabsCount
+                            val slotX =
+                                padPx +
+                                    if (isLtr) {
+                                        drag.value * slotW
+                                    } else {
+                                        (tabsCount - 1 - drag.value) * slotW
+                                    }
+                            val pillBacking =
+                                if (darkTheme) {
+                                    Color(0xFF2C2C2E).copy(alpha = 0.64f)
+                                } else {
+                                    Color.White.copy(alpha = 0.76f)
+                                }
+                            val radius = innerH / 2f
+                            drawRoundRect(
+                                color = pillBacking,
+                                topLeft = Offset(slotX, padPx),
+                                size = Size(slotW, innerH),
+                                cornerRadius = CornerRadius(radius, radius),
+                                alpha = 1f - drag.pressProgress,
+                            )
+                        }
+                    },
                 )
                 .then(interactiveHighlight.modifier)
                 .fillMaxWidth()
@@ -351,13 +381,19 @@ fun LiquidGlassBottomTabs(
                             val progress = drag.pressProgress
                             val restColor =
                                 if (darkTheme) {
-                                    Color.White.copy(alpha = 0.07f)
+                                    Color.White.copy(alpha = 0.05f)
                                 } else {
-                                    Color.Black.copy(alpha = 0.08f)
+                                    Color.Black.copy(alpha = 0.045f)
+                                }
+                            val liftedVeil =
+                                if (darkTheme) {
+                                    Color(0xFF1A1A1E).copy(alpha = 0.28f * progress)
+                                } else {
+                                    Color.White.copy(alpha = 0.34f * progress)
                                 }
                             drawRect(restColor, alpha = 1f - progress)
-                            drawRect(accentColor.copy(alpha = 0.05f * (1f - progress)))
-                            drawRect(Color.Black.copy(alpha = 0.03f * progress))
+                            drawRect(accentColor.copy(alpha = 0.06f * (1f - progress)))
+                            drawRect(liftedVeil)
                         },
                     )
                     .fillMaxHeight()

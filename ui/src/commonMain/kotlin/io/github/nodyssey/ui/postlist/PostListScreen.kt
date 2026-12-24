@@ -168,6 +168,7 @@ import io.github.nodyssey.ui.common.settleOn
 import io.github.nodyssey.ui.common.sharedThreadAuthor
 import io.github.nodyssey.ui.common.sharedThreadAvatar
 import io.github.nodyssey.ui.common.sharedThreadBoard
+import io.github.nodyssey.ui.common.sharedThreadCard
 import io.github.nodyssey.ui.common.sharedThreadTitle
 import io.github.nodyssey.ui.common.shortMessage
 import io.github.nodyssey.ui.common.siteErrorRecovery
@@ -272,6 +273,7 @@ fun PostListRoute(
     modifier: Modifier = Modifier,
     onAccountClick: () -> Unit = {},
     onNavigationBarHiddenChanged: (Boolean) -> Unit = {},
+    onHomeDrawerProgressChange: (Float) -> Unit = {},
     reselectRequests: Int = 0,
     duoGapsStore: DuoGapsStore? = null,
     duoMyRank: Int? = null,
@@ -302,6 +304,7 @@ fun PostListRoute(
         onOpenBrowser = onOpenBrowser,
         modifier = modifier,
         onNavigationBarHiddenChanged = onNavigationBarHiddenChanged,
+        onHomeDrawerProgressChange = onHomeDrawerProgressChange,
         reselectRequests = reselectRequests,
         duoGapsStore = duoGapsStore,
         duoMyRank = duoMyRank,
@@ -358,6 +361,7 @@ fun PostListScreen(
     onAccountClick: () -> Unit = {},
     /** Keeps the host navigation bar hidden until the user deliberately scrolls toward the list start. */
     onNavigationBarHiddenChanged: (Boolean) -> Unit = {},
+    onHomeDrawerProgressChange: (Float) -> Unit = {},
     /**
      * How many times the host has reported a tap on the already-selected 首页 tab. Any increase
      * reloads the feed and returns to its first row; the count itself means nothing, which is what
@@ -841,6 +845,7 @@ fun PostListScreen(
                     hotFeedRepository = duoHotFeedRepository,
                     onOpenPost = onOpenHotPost,
                     modifier = modifier,
+                    onDrawerProgressChange = onHomeDrawerProgressChange,
                     content = body,
                 )
             }
@@ -2095,7 +2100,9 @@ private fun PostRowBody(
     }
     LayerCard(
         onClick = onClick,
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .thenIf(sharedWithThread) { Modifier.sharedThreadCard(summary.postId, THREAD_ORIGIN_FEED) },
         // 已读标记: the card's own fill, so the state is a block rather than one line of quieter text.
         containerColor = cardContainerColor,
         contentPadding = PostCardPadding,
@@ -2254,7 +2261,9 @@ private fun CompactPostRow(
     val (titleLine, metaLine) = compactPostCardLines()
     LayerCard(
         onClick = onClick,
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .thenIf(sharedWithThread) { Modifier.sharedThreadCard(summary.postId, THREAD_ORIGIN_FEED) },
         containerColor = if (duoHighlighted) duoHighlightContainerColor() else readMarkCardColor(post.isRead),
         contentPadding = CompactPostCardPadding,
         verticalArrangement = Arrangement.spacedBy(CompactPostCardLineGap),

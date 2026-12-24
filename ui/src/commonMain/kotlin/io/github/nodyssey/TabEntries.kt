@@ -88,6 +88,9 @@ internal fun EntryProviderScope<NavKey>.tabRootEntries(nav: StackEntryScope) = w
                 onNavigationBarHiddenChanged = { hidden ->
                     if (!isListDetailExpanded()) onTabBarHiddenByScroll(hidden)
                 },
+                onHomeDrawerProgressChange = { progress ->
+                    if (!isListDetailExpanded()) onHomeDrawerProgressChange(progress)
+                },
                 reselectRequests = homeReselectRequests(),
                 duoGapsStore = container.duoGapsStore,
                 duoMyRank = duoMyRank,

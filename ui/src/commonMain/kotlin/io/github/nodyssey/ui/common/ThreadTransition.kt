@@ -22,8 +22,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import io.github.nodyssey.predictiveBackAnimationSpec
+import io.github.plaza.designsys.component.LayerCardShape
 
 /**
  * The scope a thread's own things travel in on their way from a list row to the thread it opens, or
@@ -52,6 +55,8 @@ internal val LocalThreadBackGestureInProgress = compositionLocalOf { false }
 /** NavDisplay has no shared-key lookup; defer this lookup until its slide offset is measured. */
 internal class ThreadTransitionMatches {
     private val titles = mutableStateListOf<SharedTransitionScope.SharedContentState>()
+    private val cards = mutableStateListOf<SharedTransitionScope.SharedContentState>()
+    private val cardBounds = HashMap<String, Rect>()
 
     fun add(state: SharedTransitionScope.SharedContentState) {
         titles.add(state)
@@ -61,8 +66,33 @@ internal class ThreadTransitionMatches {
         titles.remove(state)
     }
 
+    fun addCard(state: SharedTransitionScope.SharedContentState) {
+        cards.add(state)
+    }
+
+    fun removeCard(state: SharedTransitionScope.SharedContentState) {
+        cards.remove(state)
+    }
+
+    fun updateCardBounds(postId: Long, origin: String, rect: Rect) {
+        cardBounds[threadPartKey(ThreadPart.CARD, postId, origin)] = rect
+    }
+
+    fun clearCardBounds(postId: Long, origin: String, lastRect: Rect?) {
+        val key = threadPartKey(ThreadPart.CARD, postId, origin)
+        if (lastRect == null || cardBounds[key] == lastRect) {
+            cardBounds.remove(key)
+        }
+    }
+
+    fun cardBounds(postId: Long, origin: String): Rect? =
+        cardBounds[threadPartKey(ThreadPart.CARD, postId, origin)]
+
     fun hasMatch(postId: Long, origin: String): Boolean =
         titles.any { it.key == threadPartKey(ThreadPart.TITLE, postId, origin) && it.isMatchFound }
+
+    fun hasCardMatch(postId: Long, origin: String): Boolean =
+        cards.any { it.key == threadPartKey(ThreadPart.CARD, postId, origin) && it.isMatchFound }
 
     fun hasBothEnds(postId: Long, origin: String): Boolean =
         titles.count { it.key == threadPartKey(ThreadPart.TITLE, postId, origin) } >= 2
@@ -128,6 +158,7 @@ fun searchOrigin(initialQuery: String?): String =
  * partner — that costs nothing and animates as it always did.
  */
 private enum class ThreadPart {
+    CARD,
     TITLE,
     AVATAR,
     AUTHOR,
@@ -161,22 +192,78 @@ fun Modifier.sharedThreadSurface(postId: Long, origin: String?): Modifier {
     val animatedScope = LocalNavAnimatedContentScope.current
     val matches = LocalThreadMatches.current
     val backInProgress = LocalThreadBackGestureInProgress.current
-    val effectsSpec = threadEffectsSpec(fast = true)
+    val effectsSpec = threadEffectsSpec(fast = false)
+    val boundsTransform = threadBoundsTransform()
     val exitAlpha by animatedScope.transition.animateFloat(
         transitionSpec = { effectsSpec },
         label = "threadReturnSurface",
     ) { state ->
-        // Keep the departing thread card opaque while dragging so holding still never fades it away.
-        if (!backInProgress && state == EnterExitState.PostExit && matches?.hasMatch(postId, origin) == true) 0f else 1f
+        // Keep the departing thread card opaque while dragging, and when the origin row also
+        // participates via sharedThreadCard so sharedBounds handles the full card shrink/morph.
+        if (
+            !backInProgress &&
+            state == EnterExitState.PostExit &&
+            matches?.hasMatch(postId, origin) == true &&
+            matches.hasCardMatch(postId, origin) != true
+        ) {
+            0f
+        } else {
+            1f
+        }
     }
     return with(sharedScope) {
-        this@sharedThreadSurface.renderInSharedTransitionScopeOverlay(
+        this@sharedThreadSurface.sharedBounds(
+            sharedContentState = rememberThreadPart(ThreadPart.CARD, postId, origin),
+            animatedVisibilityScope = animatedScope,
+            enter = fadeIn(effectsSpec),
+            exit = fadeOut(effectsSpec),
+            boundsTransform = boundsTransform,
             zIndexInOverlay = THREAD_SURFACE_Z_INDEX,
-            renderInOverlay = {
-                isTransitionActive &&
-                    animatedScope.transition.targetState == EnterExitState.Visible
-            },
+            resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(ContentScale.Crop, Alignment.TopStart),
+            clipInOverlayDuringTransition = OverlayClip(LayerCardShape),
         ).graphicsLayer { alpha = exitAlpha }
+    }
+}
+
+/**
+ * Pairs a feed card's rounded container directly with the thread's [sharedThreadSurface] so the
+ * whole card — background fill, rounded corners, and bounds — morphs between list and detail
+ * instead of fading out in place.
+ */
+@Composable
+fun Modifier.sharedThreadCard(
+    postId: Long,
+    origin: String?,
+): Modifier {
+    if (origin.isNullOrEmpty()) return this
+    val sharedScope = LocalThreadTransition.current ?: return this
+    val animatedScope = LocalNavAnimatedContentScope.current
+    val matches = LocalThreadMatches.current
+    val boundsTransform = threadBoundsTransform()
+    val effectsSpec = threadEffectsSpec(fast = false)
+    val lastBounds = remember(postId, origin) { arrayOfNulls<Rect>(1) }
+    DisposableEffect(matches, postId, origin) {
+        onDispose { matches?.clearCardBounds(postId, origin, lastBounds[0]) }
+    }
+    return with(sharedScope) {
+        this@sharedThreadCard
+            .onGloballyPositioned { coords ->
+                if (coords.isAttached) {
+                    val rect = coords.boundsInRoot()
+                    lastBounds[0] = rect
+                    matches?.updateCardBounds(postId, origin, rect)
+                }
+            }
+            .sharedBounds(
+                sharedContentState = rememberThreadPart(ThreadPart.CARD, postId, origin),
+                animatedVisibilityScope = animatedScope,
+                enter = fadeIn(effectsSpec),
+                exit = fadeOut(effectsSpec),
+                boundsTransform = boundsTransform,
+                zIndexInOverlay = THREAD_SURFACE_Z_INDEX,
+                resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(ContentScale.Crop, Alignment.TopStart),
+                clipInOverlayDuringTransition = OverlayClip(LayerCardShape),
+            )
     }
 }
 
@@ -245,8 +332,8 @@ private fun threadBoundsTransform(): BoundsTransform {
             predictiveBackAnimationSpec<Rect>()
         } else {
             spring<Rect>(
-                dampingRatio = 0.94f,
-                stiffness = 580f,
+                dampingRatio = 0.88f,
+                stiffness = 440f,
                 visibilityThreshold = Rect.VisibilityThreshold,
             )
         }
@@ -278,6 +365,12 @@ private fun SharedTransitionScope.rememberThreadPart(part: ThreadPart, postId: L
         DisposableEffect(matches, state) {
             matches.add(state)
             onDispose { matches.remove(state) }
+        }
+    }
+    if (part == ThreadPart.CARD && matches != null) {
+        DisposableEffect(matches, state) {
+            matches.addCard(state)
+            onDispose { matches.removeCard(state) }
         }
     }
     return state

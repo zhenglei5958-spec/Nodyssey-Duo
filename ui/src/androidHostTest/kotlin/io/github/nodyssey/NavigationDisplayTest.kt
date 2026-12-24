@@ -28,6 +28,7 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
@@ -52,13 +53,17 @@ import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import io.github.nodyssey.data.settings.PadLayoutMode
 import io.github.nodyssey.ui.common.BACK_BG_SCRIM_ALPHA_FALLBACK
 import io.github.nodyssey.ui.common.BACK_BG_SCRIM_ALPHA_WITH_BLUR
+import io.github.nodyssey.ui.common.BACK_CARD_COMMIT_CORNER_DP
+import io.github.nodyssey.ui.common.BACK_CARD_COMMIT_END_SCALE
 import io.github.nodyssey.ui.common.BACK_CARD_MAX_BLUR_DP
 import io.github.nodyssey.ui.common.BACK_CARD_MAX_CORNER_DP
 import io.github.nodyssey.ui.common.BACK_CARD_MAX_SHADOW_DP
 import io.github.nodyssey.ui.common.BACK_CARD_MIN_SCALE
+import io.github.nodyssey.ui.common.BACK_CARD_RETURN_END_CORNER_DP
 import io.github.nodyssey.ui.common.THREAD_ORIGIN_FEED
 import io.github.nodyssey.ui.common.backgroundSceneStyle
 import io.github.nodyssey.ui.common.foregroundCardStyle
+import io.github.nodyssey.ui.common.sharedReturnFlightStyle
 import io.github.nodyssey.ui.common.sharedThreadAvatar
 import io.github.nodyssey.ui.common.sharedThreadSurface
 import io.github.nodyssey.ui.common.sharedThreadTitle
@@ -500,8 +505,8 @@ class NavigationDisplayTest {
         assertTrue(restFg.isIdentity)
 
         val midFg = foregroundCardStyle(progress = 0.4f, edgeSign = 1f)
-        assertEquals(0.952f, midFg.scale, 0.001f)
-        assertEquals(0.032f, midFg.offsetFractionX, 0.001f)
+        assertEquals(0.944f, midFg.scale, 0.001f)
+        assertEquals(0f, midFg.offsetFractionX, 0.001f)
         assertEquals(24, midFg.cornerHalfDp) // 12.dp
         assertEquals(BACK_CARD_MAX_SHADOW_DP * 0.4f, midFg.shadowDp, 0.001f)
         assertEquals(1f, midFg.alpha, 0.001f)
@@ -509,7 +514,7 @@ class NavigationDisplayTest {
 
         val fullRightFg = foregroundCardStyle(progress = 1f, edgeSign = -1f)
         assertEquals(BACK_CARD_MIN_SCALE, fullRightFg.scale, 0.001f)
-        assertTrue(fullRightFg.offsetFractionX < 0f)
+        assertEquals(0f, fullRightFg.offsetFractionX, 0.001f)
         assertEquals((BACK_CARD_MAX_CORNER_DP * 2f).toInt(), fullRightFg.cornerHalfDp)
 
         val commitMidFg = foregroundCardStyle(
@@ -519,7 +524,26 @@ class NavigationDisplayTest {
             committingCard = true,
         )
         assertEquals(0.5f, commitMidFg.alpha, 0.001f)
-        assertTrue(commitMidFg.offsetFractionX > foregroundCardStyle(0.7f, 1f).offsetFractionX)
+        assertEquals(0f, commitMidFg.offsetFractionX, 0.001f)
+        assertTrue(commitMidFg.scale < foregroundCardStyle(0.4f, 1f).scale)
+        assertTrue(commitMidFg.scale > BACK_CARD_COMMIT_END_SCALE)
+        assertTrue(commitMidFg.cornerHalfDp <= (BACK_CARD_COMMIT_CORNER_DP * 2f).toInt())
+
+        val sceneSize = Size(1000f, 2000f)
+        val targetCard = Rect(left = 20f, top = 400f, right = 980f, bottom = 620f)
+        val flightStart = sharedReturnFlightStyle(sceneSize, targetCard, releaseProgress = 0.4f, flightFraction = 0f)
+        assertEquals(0.944f, flightStart.contentScale, 0.001f)
+        assertEquals(28f, flightStart.clipRect.left, 0.5f)
+        assertEquals(56f, flightStart.clipRect.top, 0.5f)
+        assertEquals(1f, flightStart.alpha, 0.001f)
+
+        val flightEnd = sharedReturnFlightStyle(sceneSize, targetCard, releaseProgress = 0.4f, flightFraction = 1f)
+        assertEquals(targetCard.left, flightEnd.clipRect.left, 0.01f)
+        assertEquals(targetCard.top, flightEnd.clipRect.top, 0.01f)
+        assertEquals(targetCard.width, flightEnd.clipRect.width, 0.01f)
+        assertEquals(targetCard.height, flightEnd.clipRect.height, 0.01f)
+        assertEquals(BACK_CARD_RETURN_END_CORNER_DP, flightEnd.cornerDp, 0.01f)
+        assertEquals(0f, flightEnd.alpha, 0.001f)
 
         val blurBg = backgroundSceneStyle(progress = 0.5f, blurSupported = true)
         assertEquals((BACK_CARD_MAX_BLUR_DP * 0.5f).toInt(), blurBg.blurDp)
@@ -548,8 +572,8 @@ class NavigationDisplayTest {
         val heldAfterWait = compose.onNodeWithText("Thread").fetchSemanticsNode().boundsInWindow
         assertEquals(2, stack.size)
         assertTrue(
-            "Expected left-edge back drag to shift the foreground card rightward: rest=$restingBounds held=$heldBounds",
-            heldBounds.left > restingBounds.left,
+            "Expected centered shrink to pull the foreground card inward: rest=$restingBounds held=$heldBounds",
+            heldBounds.left > restingBounds.left && heldBounds.width < restingBounds.width,
         )
         assertTrue("Expected card bounds to remain stationary while held", abs(heldAfterWait.left - heldBounds.left) < 0.5f)
         assertTrue("Expected card width to stay frozen while held", abs(heldAfterWait.width - heldBounds.width) < 0.5f)

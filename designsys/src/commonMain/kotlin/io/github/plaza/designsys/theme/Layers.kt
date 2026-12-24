@@ -429,8 +429,8 @@ fun PlazaLayers.glassHeaderBrush(
         val bottom = lerp(baseColor, card, 0.20f)
         Brush.verticalGradient(
             listOf(
-                top.copy(alpha = 0.84f),
-                bottom.copy(alpha = 0.72f),
+                top.copy(alpha = 0.88f),
+                bottom.copy(alpha = 0.78f),
             ),
         )
     } else {
@@ -438,8 +438,8 @@ fun PlazaLayers.glassHeaderBrush(
         val bottom = lerp(baseColor, Color.White, 0.30f)
         Brush.verticalGradient(
             listOf(
-                top.copy(alpha = 0.85f),
-                bottom.copy(alpha = 0.74f),
+                top.copy(alpha = 0.90f),
+                bottom.copy(alpha = 0.82f),
             ),
         )
     }
@@ -589,7 +589,7 @@ fun Modifier.glassFrostedBar(
             shape = { RectangleShape },
             effects = {
                 vibrancy()
-                blur(12.dp.toPx())
+                blur(18.dp.toPx())
             },
             highlight = null,
             shadow = null,
@@ -736,9 +736,9 @@ fun glassSurfaceHighlight(
 
 private fun PlazaLayers.glassSurfaceTint(darkTheme: Boolean, style: GlassSurfaceStyle): Color {
     val alpha = when (style) {
-        GlassSurfaceStyle.Navigation -> if (darkTheme) 0.44f else 0.40f
-        GlassSurfaceStyle.Control -> if (darkTheme) 0.44f else 0.38f
-        GlassSurfaceStyle.Notice -> if (darkTheme) 0.88f else 0.90f
+        GlassSurfaceStyle.Navigation -> if (darkTheme) 0.76f else 0.85f
+        GlassSurfaceStyle.Control -> if (darkTheme) 0.56f else 0.64f
+        GlassSurfaceStyle.Notice -> if (darkTheme) 0.90f else 0.92f
     }
     val color = when {
         style == GlassSurfaceStyle.Notice -> raised
@@ -802,9 +802,9 @@ fun Modifier.glassChromeSurface(
                 vibrancy()
                 blur(
                     when (style) {
-                        GlassSurfaceStyle.Navigation -> 8.dp
-                        GlassSurfaceStyle.Control -> 4.dp
-                        GlassSurfaceStyle.Notice -> 20.dp
+                        GlassSurfaceStyle.Navigation -> 20.dp
+                        GlassSurfaceStyle.Control -> 10.dp
+                        GlassSurfaceStyle.Notice -> 22.dp
                     }.toPx(),
                 )
                 // Reserve the heavy AGSL lens shader for the primary floating navigation bar;

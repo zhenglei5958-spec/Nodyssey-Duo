@@ -19,11 +19,14 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
@@ -57,6 +60,7 @@ internal fun <T : Any> NodysseyNavDisplay(
     sceneStrategies: List<SceneStrategy<T>> = listOf(SinglePaneSceneStrategy()),
     sharedTransitionScope: SharedTransitionScope? = null,
     sharedThreadTransitions: Boolean = true,
+    onBackTransitionActiveChange: (Boolean) -> Unit = {},
 ) {
     // Crisp critically-damped springs tuned for 120 Hz: fast initial velocity, zero mushy bounce.
     val spatialSpec = remember {
@@ -110,7 +114,7 @@ internal fun <T : Any> NodysseyNavDisplay(
         val closeViewer = entries.lastOrNull()?.metadata?.get(ViewerKey)?.close
         val backState = rememberNavigationBackState(sceneState, predictiveBack) {
             if (predictiveBack && !eink) {
-                backCard.markCommitted(hasSharedThreadPair(sceneState.currentScene, matches))
+                backCard.markCommitted(sharedCardBoundsOf(sceneState.currentScene, matches))
             }
             (closeViewer ?: onBack)()
         }
@@ -121,8 +125,17 @@ internal fun <T : Any> NodysseyNavDisplay(
             sceneState = sceneState,
             enabled = predictiveBack && !eink,
         )
-        val gestureInProgress by remember(backState) {
-            derivedStateOf { backState.transitionState is NavigationEventTransitionState.InProgress }
+        // Stay dormant throughout both the drag and the release flight so SharedTransitionScope
+        // never fights PredictiveBackCardState's GPU morph or triggers a release-frame re-measure.
+        val gestureInProgress by remember(backState, backCard) {
+            derivedStateOf {
+                backState.transitionState is NavigationEventTransitionState.InProgress ||
+                    backCard.isTransitionActive
+            }
+        }
+        val currentOnBackTransitionActiveChange by rememberUpdatedState(onBackTransitionActiveChange)
+        LaunchedEffect(gestureInProgress) {
+            currentOnBackTransitionActiveChange(gestureInProgress)
         }
         CompositionLocalProvider(
             LocalThreadBackGestureInProgress provides gestureInProgress,
@@ -155,7 +168,7 @@ internal fun <T : Any> NodysseyNavDisplay(
                 },
                 predictivePopTransitionSpec = { edge ->
                     if (!eink && initialState.metadata[ViewerKey] != null) {
-                        val gesture = predictiveBackAnimationSpec<Float>()
+                        val gesture = tween<Float>(durationMillis = 240, easing = LinearEasing)
                         return@NavDisplay EnterTransition.None togetherWith
                             (fadeOut(gesture) + scaleOut(gesture, targetScale = VIEWER_SCALE))
                     }
@@ -184,7 +197,7 @@ internal val SNAP_CONTENT_TRANSFORM = EnterTransition.None togetherWith ExitTran
 // NavDisplay seeks animation time during a gesture. MotionScheme's springs move most of the page
 // before half that time, so it outruns the finger. Material has no linear gesture spec; keep this
 // timeline linear until NavDisplay supports mapping gesture progress directly to page displacement.
-internal fun <T> predictiveBackAnimationSpec(): FiniteAnimationSpec<T> = tween(durationMillis = 240, easing = LinearEasing)
+internal fun <T> predictiveBackAnimationSpec(): FiniteAnimationSpec<T> = tween(durationMillis = 760, easing = LinearEasing)
 
 /** Keep page content opaque while the container supplies size-aware, RTL-aware navigation. */
 private fun <T : Any> AnimatedContentTransitionScope<Scene<T>>.slidePage(
@@ -213,8 +226,8 @@ private fun <T : Any> AnimatedContentTransitionScope<Scene<T>>.hasSharedThreadRe
     return matches.hasMatch(thread.postId, origin)
 }
 
-private fun <T : Any> hasSharedThreadPair(scene: Scene<T>, matches: ThreadTransitionMatches): Boolean {
-    val thread = scene.entries.lastOrNull()?.metadata?.get(ThreadReturnKey) ?: return false
-    val origin = thread.preview?.origin?.takeIf { it.isNotEmpty() } ?: return false
-    return matches.hasMatch(thread.postId, origin) || matches.hasBothEnds(thread.postId, origin)
+private fun <T : Any> sharedCardBoundsOf(scene: Scene<T>, matches: ThreadTransitionMatches): Rect? {
+    val thread = scene.entries.lastOrNull()?.metadata?.get(ThreadReturnKey) ?: return null
+    val origin = thread.preview?.origin?.takeIf { it.isNotEmpty() } ?: return null
+    return matches.cardBounds(thread.postId, origin)
 }

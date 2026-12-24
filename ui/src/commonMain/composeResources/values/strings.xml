@@ -2881,8 +2881,8 @@
     <string name="duo_hot_title">今日热榜</string>
     <string name="duo_hot_subtitle">基于近期公开帖子热度排序</string>
     <string name="duo_hot_tab_today">24h 热榜</string>
-    <string name="duo_hot_tab_day_latest">日帖讨论</string>
-    <string name="duo_hot_tab_week">周帖排行</string>
+    <string name="duo_hot_tab_day_latest">日帖</string>
+    <string name="duo_hot_tab_week">周帖</string>
     <string name="duo_hot_loading">正在计算热度榜单…</string>
     <string name="duo_hot_empty">该时间窗暂无热门帖子</string>
     <string name="duo_hot_error">热榜加载失败，点击重试</string>

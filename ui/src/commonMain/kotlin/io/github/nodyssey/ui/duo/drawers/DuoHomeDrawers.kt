@@ -23,9 +23,11 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -50,6 +52,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
@@ -61,10 +64,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -83,6 +89,7 @@ import io.github.nodyssey.duo.hot.DuoHotItem
 import io.github.nodyssey.duo.hot.DuoHotResult
 import io.github.nodyssey.duo.hot.DuoHotWindow
 import io.github.nodyssey.model.FeedSort
+import io.github.nodyssey.ui.common.backGestureBlurSupported
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.action_close
 import io.github.nodyssey.ui.resources.action_refresh
@@ -93,7 +100,6 @@ import io.github.nodyssey.ui.resources.duo_drawer_front_page
 import io.github.nodyssey.ui.resources.duo_drawer_open_boards
 import io.github.nodyssey.ui.resources.duo_drawer_open_hot
 import io.github.nodyssey.ui.resources.duo_drawer_parked_header
-import io.github.nodyssey.ui.resources.duo_drawer_sort_label
 import io.github.nodyssey.ui.resources.duo_drawer_sort_last_reply
 import io.github.nodyssey.ui.resources.duo_drawer_sort_post_time
 import io.github.nodyssey.ui.resources.duo_hot_age_days
@@ -114,16 +120,13 @@ import io.github.nodyssey.ui.resources.duo_hot_tab_today
 import io.github.nodyssey.ui.resources.duo_hot_tab_week
 import io.github.nodyssey.ui.resources.duo_hot_title
 import io.github.nodyssey.ui.resources.duo_hot_unavailable
-import io.github.plaza.designsys.component.ChoiceSegments
 import io.github.plaza.designsys.component.InlineBanner
 import io.github.plaza.designsys.component.LayerDivider
-import io.github.plaza.designsys.component.PillTabRow
+import io.github.plaza.designsys.component.LiquidGlassBottomCapsule
 import io.github.plaza.designsys.component.PlazaBackHandler
 import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaSpinner
-import io.github.plaza.designsys.component.SectionLabel
-import io.github.plaza.designsys.component.TabLabel
 import io.github.plaza.designsys.component.TonalTag
 import io.github.plaza.designsys.theme.LiquidMotion
 import io.github.plaza.designsys.theme.LocalEinkMode
@@ -132,6 +135,7 @@ import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.liquidGlassHairline
 import io.github.plaza.designsys.theme.liquidPressScale
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.abs
@@ -374,11 +378,22 @@ fun DuoHomeDualDrawerHost(
     hotFeedRepository: DuoHotFeedRepository?,
     onOpenPost: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    onDrawerProgressChange: (Float) -> Unit = {},
     content: @Composable () -> Unit,
 ) {
     val eink = LocalEinkMode.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val currentOnProgress by rememberUpdatedState(onDrawerProgressChange)
+
+    LaunchedEffect(state) {
+        snapshotFlow { abs(state.offsetFraction.value).coerceIn(0f, 1f) }
+            .distinctUntilChanged()
+            .collect { currentOnProgress(it) }
+    }
+    DisposableEffect(Unit) {
+        onDispose { currentOnProgress(0f) }
+    }
 
     PlazaBackHandler(enabled = state.isOpen) {
         scope.launch { state.close(eink = eink) }
@@ -391,7 +406,12 @@ fun DuoHomeDualDrawerHost(
         val edgeExclusionPx = with(density) { EDGE_EXCLUSION.toPx() }
         val flingThresholdPx = with(density) { FLING_VELOCITY_THRESHOLD.toPx() }
         val cornerCache = remember { mutableMapOf<Int, RoundedCornerShape>() }
+        val blurCache = remember { DrawerBlurCache() }
         val currentEink by rememberUpdatedState(eink)
+        val blurEnabled = backGestureBlurSupported && !eink
+        val drawerProgressProvider: () -> Float = remember(state) {
+            { abs(state.offsetFraction.value).coerceIn(0f, 1f) }
+        }
 
         val dragModifier = Modifier.pointerInput(containerWidthPx, drawerWidthPx) {
             awaitEachGesture {
@@ -475,6 +495,12 @@ fun DuoHomeDualDrawerHost(
                         } else {
                             clip = false
                         }
+                        renderEffect = if (blurEnabled && p > 0.001f) {
+                            val blurDp = (MAX_FEED_BLUR_DP * p).roundToInt().coerceIn(0, MAX_FEED_BLUR_DP)
+                            blurCache.effectFor(blurDp = blurDp, density = density.density)
+                        } else {
+                            null
+                        }
                     },
             ) {
                 content()
@@ -486,7 +512,7 @@ fun DuoHomeDualDrawerHost(
                     .fillMaxSize()
                     .graphicsLayer {
                         val p = abs(state.offsetFraction.value).coerceIn(0f, 1f)
-                        alpha = p * 0.30f
+                        alpha = p * 0.38f
                     }
                     .background(Color.Black)
                     .then(
@@ -522,6 +548,7 @@ fun DuoHomeDualDrawerHost(
                         scope.launch { state.close(eink = eink) }
                     },
                     onClose = { scope.launch { state.close(eink = eink) } },
+                    progressProvider = drawerProgressProvider,
                     modifier = Modifier
                         .align(Alignment.CenterStart)
                         .graphicsLayer {
@@ -549,6 +576,7 @@ fun DuoHomeDualDrawerHost(
                         scope.launch { state.close(eink = eink) }
                     },
                     onClose = { scope.launch { state.close(eink = eink) } },
+                    progressProvider = drawerProgressProvider,
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .graphicsLayer {
@@ -575,22 +603,21 @@ private fun LeftBoardsDrawerPanel(
     onSelectBoard: (String?) -> Unit,
     onSelectSort: (FeedSort) -> Unit,
     onClose: () -> Unit,
+    progressProvider: () -> Float,
     modifier: Modifier = Modifier,
 ) {
     val eink = LocalEinkMode.current
     val darkTheme = LocalPlazaDarkTheme.current
     val layers = LocalPlazaLayers.current
+    val density = LocalDensity.current
+    val slideDistancePx = with(density) { CAPSULE_SLIDE_DISTANCE.toPx() }
     val panelShape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp)
-    val panelBg = layers.card.copy(
-        alpha = if (eink) {
-            1f
-        } else if (darkTheme) {
-            0.94f
-        } else {
-            0.95f
-        },
-    )
+    val panelBg = layers.card.copy(alpha = if (eink) 1f else 0.97f)
     var showParked by rememberSaveable { mutableStateOf(false) }
+    val sortLabels = listOf(
+        stringResource(Res.string.duo_drawer_sort_last_reply),
+        stringResource(Res.string.duo_drawer_sort_post_time),
+    )
 
     Surface(
         modifier = modifier
@@ -602,128 +629,131 @@ private fun LeftBoardsDrawerPanel(
         shape = panelShape,
         tonalElevation = 0.dp,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding(),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = Spacing.lg, end = Spacing.sm, top = Spacing.md, bottom = Spacing.sm),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = stringResource(Res.string.duo_drawer_boards_title),
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                    )
-                    Text(
-                        text = stringResource(Res.string.duo_drawer_boards_count, boards.size),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                IconButton(onClick = onClose) {
-                    PlazaIcon(Icons.Default.Close, contentDescription = stringResource(Res.string.action_close))
-                }
-            }
-
+        Box(modifier = Modifier.fillMaxSize()) {
             Column(
-                modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.xs),
-                verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding(),
             ) {
-                SectionLabel(
-                    text = stringResource(Res.string.duo_drawer_sort_label),
-                    contentPadding = PaddingValues(0.dp),
-                )
-                ChoiceSegments(
-                    labels = listOf(
-                        stringResource(Res.string.duo_drawer_sort_last_reply),
-                        stringResource(Res.string.duo_drawer_sort_post_time),
-                    ),
-                    selectedIndex = if (sort == FeedSort.POST_TIME) 1 else 0,
-                    onSelect = { index ->
-                        onSelectSort(if (index == 1) FeedSort.POST_TIME else FeedSort.LAST_REPLY)
-                    },
-                )
-            }
-
-            LayerDivider(modifier = Modifier.padding(top = Spacing.sm), startInset = Spacing.lg)
-
-            LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = Spacing.md, vertical = Spacing.sm),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                items(
-                    items = boards,
-                    key = { it.slug ?: "__front_page__" },
-                ) { board ->
-                    val label = if (board.slug == null) {
-                        stringResource(Res.string.duo_drawer_front_page)
-                    } else {
-                        board.title
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = Spacing.lg, end = Spacing.sm, top = Spacing.md, bottom = Spacing.sm),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = stringResource(Res.string.duo_drawer_boards_title),
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                        )
+                        Text(
+                            text = stringResource(Res.string.duo_drawer_boards_count, boards.size),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
-                    BoardDrawerRow(
-                        label = label,
-                        description = board.description,
-                        selected = board.slug == selectedBoardSlug,
-                        adminOnly = board.adminOnly,
-                        onClick = { onSelectBoard(board.slug) },
-                        eink = eink,
-                    )
+                    IconButton(onClick = onClose) {
+                        PlazaIcon(Icons.Default.Close, contentDescription = stringResource(Res.string.action_close))
+                    }
                 }
 
-                if (parkedBoards.isNotEmpty()) {
-                    item(key = "__parked_toggle__") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(MaterialTheme.shapes.medium)
-                                .clickable { showParked = !showParked }
-                                .padding(horizontal = Spacing.md, vertical = Spacing.sm),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = stringResource(Res.string.duo_drawer_parked_header, parkedBoards.size),
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            PlazaIcon(
-                                imageVector = if (showParked) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
-                            )
+                LayerDivider(startInset = Spacing.lg)
+
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = Spacing.md, vertical = Spacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    items(
+                        items = boards,
+                        key = { it.slug ?: "__front_page__" },
+                    ) { board ->
+                        val label = if (board.slug == null) {
+                            stringResource(Res.string.duo_drawer_front_page)
+                        } else {
+                            board.title
                         }
+                        BoardDrawerRow(
+                            label = label,
+                            description = board.description,
+                            selected = board.slug == selectedBoardSlug,
+                            adminOnly = board.adminOnly,
+                            onClick = { onSelectBoard(board.slug) },
+                            eink = eink,
+                        )
                     }
 
-                    item(key = "__parked_body__") {
-                        AnimatedVisibility(
-                            visible = showParked,
-                            enter = fadeIn(if (eink) snap() else LiquidMotion.DrawerOpenSpring),
-                            exit = fadeOut(if (eink) snap() else LiquidMotion.DrawerCloseSpring),
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                parkedBoards.forEach { board ->
-                                    BoardDrawerRow(
-                                        label = board.title,
-                                        description = board.description,
-                                        selected = board.slug == selectedBoardSlug,
-                                        adminOnly = board.adminOnly,
-                                        onClick = { onSelectBoard(board.slug) },
-                                        eink = eink,
-                                    )
+                    if (parkedBoards.isNotEmpty()) {
+                        item(key = "__parked_toggle__") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(MaterialTheme.shapes.medium)
+                                    .clickable { showParked = !showParked }
+                                    .padding(horizontal = Spacing.md, vertical = Spacing.sm),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = stringResource(Res.string.duo_drawer_parked_header, parkedBoards.size),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                PlazaIcon(
+                                    imageVector = if (showParked) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+
+                        item(key = "__parked_body__") {
+                            AnimatedVisibility(
+                                visible = showParked,
+                                enter = fadeIn(if (eink) snap() else LiquidMotion.DrawerOpenSpring),
+                                exit = fadeOut(if (eink) snap() else LiquidMotion.DrawerCloseSpring),
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    parkedBoards.forEach { board ->
+                                        BoardDrawerRow(
+                                            label = board.title,
+                                            description = board.description,
+                                            selected = board.slug == selectedBoardSlug,
+                                            adminOnly = board.adminOnly,
+                                            onClick = { onSelectBoard(board.slug) },
+                                            eink = eink,
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
+
+                    item(key = "__capsule_spacer__") {
+                        Spacer(modifier = Modifier.navigationBarsPadding().height(CAPSULE_LIST_CLEARANCE))
+                    }
                 }
             }
+
+            LiquidGlassBottomCapsule(
+                items = sortLabels,
+                selectedIndex = if (sort == FeedSort.POST_TIME) 1 else 0,
+                onSelect = { index ->
+                    onSelectSort(if (index == 1) FeedSort.POST_TIME else FeedSort.LAST_REPLY)
+                },
+                eink = eink,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 12.dp)
+                    .graphicsLayer {
+                        val p = progressProvider()
+                        translationY = (1f - p) * slideDistancePx
+                        alpha = p
+                    },
+            )
         }
     }
 }
@@ -829,21 +859,16 @@ private fun RightHotDrawerPanel(
     active: Boolean,
     onOpenPost: (Long) -> Unit,
     onClose: () -> Unit,
+    progressProvider: () -> Float,
     modifier: Modifier = Modifier,
 ) {
     val eink = LocalEinkMode.current
     val darkTheme = LocalPlazaDarkTheme.current
     val layers = LocalPlazaLayers.current
+    val density = LocalDensity.current
+    val slideDistancePx = with(density) { CAPSULE_SLIDE_DISTANCE.toPx() }
     val panelShape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp)
-    val panelBg = layers.card.copy(
-        alpha = if (eink) {
-            1f
-        } else if (darkTheme) {
-            0.94f
-        } else {
-            0.95f
-        },
-    )
+    val panelBg = layers.card.copy(alpha = if (eink) 1f else 0.97f)
 
     val windows = remember { listOf(DuoHotWindow.TODAY, DuoHotWindow.DAY_LATEST, DuoHotWindow.WEEK) }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
@@ -876,10 +901,10 @@ private fun RightHotDrawerPanel(
         }
     }
 
-    val tabs = listOf(
-        TabLabel(stringResource(Res.string.duo_hot_tab_today)),
-        TabLabel(stringResource(Res.string.duo_hot_tab_day_latest)),
-        TabLabel(stringResource(Res.string.duo_hot_tab_week)),
+    val tabLabels = listOf(
+        stringResource(Res.string.duo_hot_tab_today),
+        stringResource(Res.string.duo_hot_tab_day_latest),
+        stringResource(Res.string.duo_hot_tab_week),
     )
 
     Surface(
@@ -892,156 +917,176 @@ private fun RightHotDrawerPanel(
         shape = panelShape,
         tonalElevation = 0.dp,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding(),
-        ) {
-            Row(
+        Box(modifier = Modifier.fillMaxSize()) {
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = Spacing.lg, end = Spacing.xs, top = Spacing.md, bottom = Spacing.xs),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .fillMaxSize()
+                    .statusBarsPadding(),
             ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
-                    ) {
-                        PlazaIcon(
-                            imageVector = PlazaIcons.Bolt,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp),
-                        )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = Spacing.lg, end = Spacing.xs, top = Spacing.md, bottom = Spacing.sm),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                        ) {
+                            PlazaIcon(
+                                imageVector = PlazaIcons.Bolt,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = stringResource(Res.string.duo_hot_title),
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                            )
+                        }
                         Text(
-                            text = stringResource(Res.string.duo_hot_title),
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                            text = stringResource(Res.string.duo_hot_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Text(
-                        text = stringResource(Res.string.duo_hot_subtitle),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                IconButton(onClick = { refreshToken++ }, enabled = hotFeedRepository != null) {
-                    PlazaIcon(Icons.Default.Refresh, contentDescription = stringResource(Res.string.action_refresh))
-                }
-                IconButton(onClick = onClose) {
-                    PlazaIcon(Icons.Default.Close, contentDescription = stringResource(Res.string.action_close))
-                }
-            }
-
-            PillTabRow(
-                selectedTabIndex = selectedTab,
-                tabs = tabs,
-                onSelect = { selectedTab = it },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = Spacing.md, vertical = Spacing.xs),
-            )
-
-            LayerDivider(modifier = Modifier.padding(top = Spacing.xs), startInset = 0.dp)
-
-            AnimatedContent(
-                targetState = uiState,
-                transitionSpec = {
-                    val fadeSpec = if (eink) snap<Float>() else spring<Float>(dampingRatio = 0.92f, stiffness = 560f)
-                    val sizeSpec = if (eink) snap<IntSize>() else spring<IntSize>(dampingRatio = 0.92f, stiffness = 560f)
-                    val slideSpec = LiquidMotion.tabSettleSpec<IntOffset>(eink = eink)
-                    (fadeIn(fadeSpec) + slideInHorizontally(slideSpec) { it / 16 }) togetherWith
-                        (fadeOut(fadeSpec) + slideOutHorizontally(slideSpec) { -it / 16 }) using
-                        SizeTransform(clip = false) { _, _ -> sizeSpec }
-                },
-                label = "duo-hot-drawer-state",
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-            ) { current ->
-                when (current) {
-                    HotDrawerUiState.Unavailable -> {
-                        Box(modifier = Modifier.fillMaxSize().padding(Spacing.xl), contentAlignment = Alignment.Center) {
-                            Text(
-                                text = stringResource(Res.string.duo_hot_unavailable),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                    IconButton(onClick = { refreshToken++ }, enabled = hotFeedRepository != null) {
+                        PlazaIcon(Icons.Default.Refresh, contentDescription = stringResource(Res.string.action_refresh))
                     }
-
-                    HotDrawerUiState.Loading -> {
-                        Column(
-                            modifier = Modifier.fillMaxSize().padding(Spacing.xl),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(Spacing.sm, Alignment.CenterVertically),
-                        ) {
-                            PlazaSpinner(size = 24.dp, strokeWidth = 2.5.dp)
-                            Text(
-                                text = stringResource(Res.string.duo_hot_loading),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                    IconButton(onClick = onClose) {
+                        PlazaIcon(Icons.Default.Close, contentDescription = stringResource(Res.string.action_close))
                     }
+                }
 
-                    is HotDrawerUiState.Error -> {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clickable { refreshToken++ }
-                                .padding(Spacing.xl),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = stringResource(Res.string.duo_hot_error),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
-                    }
+                LayerDivider(startInset = 0.dp)
 
-                    is HotDrawerUiState.Loaded -> {
-                        if (current.items.isEmpty()) {
-                            Box(modifier = Modifier.fillMaxSize().padding(Spacing.xl), contentAlignment = Alignment.Center) {
+                AnimatedContent(
+                    targetState = uiState,
+                    transitionSpec = {
+                        val fadeSpec = if (eink) snap<Float>() else spring<Float>(dampingRatio = 0.92f, stiffness = 560f)
+                        val sizeSpec = if (eink) snap<IntSize>() else spring<IntSize>(dampingRatio = 0.92f, stiffness = 560f)
+                        val slideSpec = LiquidMotion.tabSettleSpec<IntOffset>(eink = eink)
+                        (fadeIn(fadeSpec) + slideInHorizontally(slideSpec) { it / 16 }) togetherWith
+                            (fadeOut(fadeSpec) + slideOutHorizontally(slideSpec) { -it / 16 }) using
+                            SizeTransform(clip = false) { _, _ -> sizeSpec }
+                    },
+                    label = "duo-hot-drawer-state",
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                ) { current ->
+                    when (current) {
+                        HotDrawerUiState.Unavailable -> {
+                            Box(
+                                modifier = Modifier.fillMaxSize().padding(Spacing.xl).navigationBarsPadding(),
+                                contentAlignment = Alignment.Center,
+                            ) {
                                 Text(
-                                    text = stringResource(Res.string.duo_hot_empty),
+                                    text = stringResource(Res.string.duo_hot_unavailable),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                        } else {
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(horizontal = Spacing.md, vertical = Spacing.sm),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                        }
+
+                        HotDrawerUiState.Loading -> {
+                            Column(
+                                modifier = Modifier.fillMaxSize().padding(Spacing.xl).navigationBarsPadding(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(Spacing.sm, Alignment.CenterVertically),
                             ) {
-                                if (current.partialFailure) {
-                                    item(key = "__partial_banner__") {
-                                        InlineBanner(
-                                            text = stringResource(Res.string.duo_hot_partial_banner),
-                                            icon = Icons.Default.Warning,
-                                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                PlazaSpinner(size = 24.dp, strokeWidth = 2.5.dp)
+                                Text(
+                                    text = stringResource(Res.string.duo_hot_loading),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        is HotDrawerUiState.Error -> {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clickable { refreshToken++ }
+                                    .padding(Spacing.xl)
+                                    .navigationBarsPadding(),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = stringResource(Res.string.duo_hot_error),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+
+                        is HotDrawerUiState.Loaded -> {
+                            if (current.items.isEmpty()) {
+                                Box(
+                                    modifier = Modifier.fillMaxSize().padding(Spacing.xl).navigationBarsPadding(),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = stringResource(Res.string.duo_hot_empty),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            } else {
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(horizontal = Spacing.md, vertical = Spacing.sm),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    if (current.partialFailure) {
+                                        item(key = "__partial_banner__") {
+                                            InlineBanner(
+                                                text = stringResource(Res.string.duo_hot_partial_banner),
+                                                icon = Icons.Default.Warning,
+                                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                    items(
+                                        items = current.items,
+                                        key = { it.summary.postId },
+                                    ) { item ->
+                                        HotThreadRow(
+                                            item = item,
+                                            onClick = { onOpenPost(item.summary.postId) },
+                                            eink = eink,
+                                            darkTheme = darkTheme,
                                         )
                                     }
-                                }
-                                items(
-                                    items = current.items,
-                                    key = { it.summary.postId },
-                                ) { item ->
-                                    HotThreadRow(
-                                        item = item,
-                                        onClick = { onOpenPost(item.summary.postId) },
-                                        eink = eink,
-                                        darkTheme = darkTheme,
-                                    )
+                                    item(key = "__capsule_spacer__") {
+                                        Spacer(modifier = Modifier.navigationBarsPadding().height(CAPSULE_LIST_CLEARANCE))
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
+
+            LiquidGlassBottomCapsule(
+                items = tabLabels,
+                selectedIndex = selectedTab,
+                onSelect = { selectedTab = it },
+                eink = eink,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 12.dp)
+                    .graphicsLayer {
+                        val p = progressProvider()
+                        translationY = (1f - p) * slideDistancePx
+                        alpha = p
+                    },
+            )
         }
     }
 }
@@ -1168,8 +1213,31 @@ private fun formatOneDecimal(value: Double): String {
     return "$signStr${absScaled / 10L}.${absScaled % 10L}"
 }
 
+private class DrawerBlurCache {
+    private var cachedBlurDp: Int = -1
+    private var cachedDensity: Float = -1f
+    private var cachedEffect: BlurEffect? = null
+
+    fun effectFor(
+        blurDp: Int,
+        density: Float,
+    ): BlurEffect? {
+        val px = blurDp * density
+        if (blurDp <= 0 || px < 1f) return null
+        if (cachedBlurDp != blurDp || cachedDensity != density) {
+            cachedBlurDp = blurDp
+            cachedDensity = density
+            cachedEffect = BlurEffect(px, px, TileMode.Clamp)
+        }
+        return cachedEffect
+    }
+}
+
 private val MAX_DRAWER_WIDTH = 340.dp
 private val EDGE_EXCLUSION = 28.dp
 private val FLING_VELOCITY_THRESHOLD = 600.dp
+private val CAPSULE_SLIDE_DISTANCE = 96.dp
+private val CAPSULE_LIST_CLEARANCE = 88.dp
+private const val MAX_FEED_BLUR_DP = 16
 private const val HORIZONTAL_CLAIM_RATIO = 1.4f
 private const val VERTICAL_BIAS = 1.2f

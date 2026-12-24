@@ -2584,8 +2584,8 @@
     <string name="duo_hot_title">Hot List</string>
     <string name="duo_hot_subtitle">Ranked from recent public threads</string>
     <string name="duo_hot_tab_today">24h Hot</string>
-    <string name="duo_hot_tab_day_latest">Day Active</string>
-    <string name="duo_hot_tab_week">7d Top</string>
+    <string name="duo_hot_tab_day_latest">Day</string>
+    <string name="duo_hot_tab_week">Week</string>
     <string name="duo_hot_loading">Ranking hot threads…</string>
     <string name="duo_hot_empty">No trending threads in this window</string>
     <string name="duo_hot_error">Failed to load hot list, tap to retry</string>

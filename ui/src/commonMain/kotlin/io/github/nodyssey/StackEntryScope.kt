@@ -35,6 +35,7 @@ internal class NavigationDependencies(
     val isListDetailExpanded: () -> Boolean,
     val sharedThreadTransitions: () -> Boolean,
     val onTabBarHiddenByScroll: (Boolean) -> Unit,
+    val onHomeDrawerProgressChange: (Float) -> Unit = {},
     /** Brings a tab to the front. The host owns which tab is current, so it owns the switch too. */
     val selectTab: (TopLevelDestination) -> Unit,
     /** Where a link that has to be resolved over the network waits for its answer. */
@@ -81,6 +82,7 @@ internal class StackEntryScope(
     val isListDetailExpanded: () -> Boolean,
     val sharedThreadTransitions: () -> Boolean,
     val onTabBarHiddenByScroll: (Boolean) -> Unit,
+    val onHomeDrawerProgressChange: (Float) -> Unit = {},
     /** A browser link — Custom Tab or the system browser, per the user's setting. */
     val openExternalUrl: (String) -> Unit,
     /** A web page routed by host: nodeseek.com stays in the app's web view. */

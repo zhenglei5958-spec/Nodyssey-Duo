@@ -23,7 +23,7 @@ sealed interface DuoHttpResult {
 fun interface DuoHttpFetcher {
     suspend fun get(
         url: String,
-        timeoutMs: Int = 10_000,
+        timeoutMs: Int,
     ): DuoHttpResult
 }
 

@@ -96,9 +96,12 @@ object UserscriptMetadataParser {
 
         return when {
             leftPre == rightPre -> 0
+
             // Release always sorts higher than pre-release.
             leftPre == null -> 1
+
             rightPre == null -> -1
+
             else -> comparePreRelease(leftPre, rightPre)
         }
     }

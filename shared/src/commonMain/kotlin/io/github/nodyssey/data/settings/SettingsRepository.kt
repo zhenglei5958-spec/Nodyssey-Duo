@@ -99,7 +99,7 @@ class SettingsRepository(
                 savedThemes = decodeSavedThemes(preferences[KEY_SAVED_THEMES]),
                 readMarkStyle = preferences[KEY_READ_MARK_STYLE]
                     ?.let { runCatching { ReadMarkStyle.valueOf(it) }.getOrNull() }
-                    ?: ReadMarkStyle.BLOCK,
+                    ?: ReadMarkStyle.DIM,
                 readMarkColor = preferences[KEY_READ_MARK_COLOR],
                 fontScale = preferences[KEY_FONT_SCALE] ?: 1f,
                 oneHandMode = preferences[KEY_ONE_HAND_MODE] ?: oneHandModeDefault,
@@ -982,12 +982,10 @@ data class UserSettings(
     /**
      * 已读标记 — how a thread the reader has already opened is drawn in a list.
      *
-     * [ReadMarkStyle.BLOCK] by default, which is what makes the answer visible at a glance: the card
-     * itself changes colour rather than only its title. That is a deliberate departure from a
-     * dimmed title alone, which shipped first and turned out to be indistinguishable in a scrolling
-     * feed — one tonal step on one line of text is not a state, it is a slightly quieter line.
+     * [ReadMarkStyle.DIM] by default: visited cards keep the normal card surface while their title
+     * and author text recede quietly, avoiding glowing tinted cards in dark or light feeds.
      */
-    val readMarkStyle: ReadMarkStyle = ReadMarkStyle.BLOCK,
+    val readMarkStyle: ReadMarkStyle = ReadMarkStyle.DIM,
     /**
      * 已读标记's colour as ARGB, or null to follow the theme.
      *

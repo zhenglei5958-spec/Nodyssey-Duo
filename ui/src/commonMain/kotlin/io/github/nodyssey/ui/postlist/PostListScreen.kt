@@ -158,6 +158,7 @@ import io.github.nodyssey.ui.common.isRefreshIdle
 import io.github.nodyssey.ui.common.labelRes
 import io.github.nodyssey.ui.common.leadingPunctuationHang
 import io.github.nodyssey.ui.common.postCardTitleStyle
+import io.github.nodyssey.ui.common.readMarkAuthorColor
 import io.github.nodyssey.ui.common.readMarkCardColor
 import io.github.nodyssey.ui.common.readMarkTitleColor
 import io.github.nodyssey.ui.common.readMarkTitleWeight
@@ -2126,7 +2127,7 @@ private fun PostRowBody(
                         isBlacklistedMarked = blacklistEntry?.mode == DuoBlacklistMode.MARK,
                         friendHighlightHex = duoRelations?.settings?.friendsHighlightHex,
                         darkTheme = LocalPlazaDarkTheme.current,
-                    ) ?: MaterialTheme.colorScheme.onSurface,
+                    ) ?: readMarkAuthorColor(post.isRead),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
@@ -2314,7 +2315,7 @@ private fun CompactPostRow(
                         isBlacklistedMarked = duoIsBlacklistedMarked,
                         friendHighlightHex = duoAuthorColorHex,
                         darkTheme = LocalPlazaDarkTheme.current,
-                    ) ?: MaterialTheme.colorScheme.onSurface,
+                    ) ?: readMarkAuthorColor(post.isRead),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier =

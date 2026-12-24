@@ -24,7 +24,7 @@ import kotlin.math.min
  * itself, or the answer would drift between screens the way the read dim drifted from its spec.
  */
 data class ReadMarkPaint(
-    val style: ReadMarkStyle = ReadMarkStyle.BLOCK,
+    val style: ReadMarkStyle = ReadMarkStyle.DIM,
     val color: Color? = null,
 )
 
@@ -95,14 +95,34 @@ fun readMarkDimsTitle(isRead: Boolean): Boolean =
         ReadMarkStyle.OFF -> false
     }
 
+private const val READ_TITLE_ALPHA_DARK = 0.52f
+
+private const val READ_TITLE_ALPHA_LIGHT = 0.54f
+
+private const val READ_AUTHOR_ALPHA = 0.62f
+
 /**
  * A title's ink: the state is drawn, so the title keeps its contrast; in [ReadMarkStyle.DIM] the
- * read half drops to the scheme's secondary ink, which is the whole of what that style does.
+ * read half drops to a softer alpha of `onSurface` so visited posts recede cleanly on both dark and
+ * light card surfaces without tinting the card background.
  */
 @Composable
 fun readMarkTitleColor(isRead: Boolean): Color =
     if (readMarkDimsTitle(isRead)) {
-        MaterialTheme.colorScheme.onSurfaceVariant
+        val alpha = if (LocalPlazaDarkTheme.current) READ_TITLE_ALPHA_DARK else READ_TITLE_ALPHA_LIGHT
+        MaterialTheme.colorScheme.onSurface.copy(alpha = alpha)
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+
+/**
+ * An author name's ink when no friend/blacklist highlight overrides it: dims gently alongside the
+ * title when [readMarkDimsTitle] carries the read state.
+ */
+@Composable
+fun readMarkAuthorColor(isRead: Boolean): Color =
+    if (readMarkDimsTitle(isRead)) {
+        MaterialTheme.colorScheme.onSurface.copy(alpha = READ_AUTHOR_ALPHA)
     } else {
         MaterialTheme.colorScheme.onSurface
     }

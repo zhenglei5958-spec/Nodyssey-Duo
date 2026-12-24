@@ -24,9 +24,9 @@ import java.nio.file.Files
  */
 class ReadMarkSettingTest {
     @Test
-    fun `a store written before 已读标记 existed fills the card`() =
+    fun `a store written before 已读标记 existed dims the title`() =
         runTest {
-            assertEquals(ReadMarkStyle.BLOCK, repository().settings.first().readMarkStyle)
+            assertEquals(ReadMarkStyle.DIM, repository().settings.first().readMarkStyle)
         }
 
     @Test
@@ -38,12 +38,12 @@ class ReadMarkSettingTest {
         }
 
     @Test
-    fun `a style this build does not know falls back to filling the card`() =
+    fun `a style this build does not know falls back to dimming the title`() =
         runTest {
             val repository = repository()
             // A constant this build retired, or a value written by a newer one.
             dataStore.edit { it[KEY_READ_MARK_STYLE] = "DOT" }
-            assertEquals(ReadMarkStyle.BLOCK, repository.settings.first().readMarkStyle)
+            assertEquals(ReadMarkStyle.DIM, repository.settings.first().readMarkStyle)
         }
 
     @Test

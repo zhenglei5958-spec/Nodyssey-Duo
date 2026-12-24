@@ -257,7 +257,15 @@ fun DuoBoardIndicatorPill(
     val layers = LocalPlazaLayers.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
-    val containerColor = layers.card.copy(alpha = if (eink) 1f else if (darkTheme) 0.86f else 0.90f)
+    val containerColor = layers.card.copy(
+        alpha = if (eink) {
+            1f
+        } else if (darkTheme) {
+            0.86f
+        } else {
+            0.90f
+        },
+    )
     val contentDesc = stringResource(Res.string.duo_drawer_open_boards)
 
     Row(
@@ -310,7 +318,15 @@ fun DuoHotListButton(
     val layers = LocalPlazaLayers.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
-    val containerColor = layers.card.copy(alpha = if (eink) 1f else if (darkTheme) 0.86f else 0.90f)
+    val containerColor = layers.card.copy(
+        alpha = if (eink) {
+            1f
+        } else if (darkTheme) {
+            0.86f
+        } else {
+            0.90f
+        },
+    )
     val contentDesc = stringResource(Res.string.duo_drawer_open_hot)
 
     Box(
@@ -565,7 +581,15 @@ private fun LeftBoardsDrawerPanel(
     val darkTheme = LocalPlazaDarkTheme.current
     val layers = LocalPlazaLayers.current
     val panelShape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp)
-    val panelBg = layers.card.copy(alpha = if (eink) 1f else if (darkTheme) 0.94f else 0.95f)
+    val panelBg = layers.card.copy(
+        alpha = if (eink) {
+            1f
+        } else if (darkTheme) {
+            0.94f
+        } else {
+            0.95f
+        },
+    )
     var showParked by rememberSaveable { mutableStateOf(false) }
 
     Surface(
@@ -811,7 +835,15 @@ private fun RightHotDrawerPanel(
     val darkTheme = LocalPlazaDarkTheme.current
     val layers = LocalPlazaLayers.current
     val panelShape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp)
-    val panelBg = layers.card.copy(alpha = if (eink) 1f else if (darkTheme) 0.94f else 0.95f)
+    val panelBg = layers.card.copy(
+        alpha = if (eink) {
+            1f
+        } else if (darkTheme) {
+            0.94f
+        } else {
+            0.95f
+        },
+    )
 
     val windows = remember { listOf(DuoHotWindow.TODAY, DuoHotWindow.DAY_LATEST, DuoHotWindow.WEEK) }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }

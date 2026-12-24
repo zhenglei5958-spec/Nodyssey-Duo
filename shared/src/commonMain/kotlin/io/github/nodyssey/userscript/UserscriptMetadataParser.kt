@@ -64,12 +64,7 @@ object UserscriptMetadataParser {
     /** Generates a stable script ID derived from `@namespace` + `@name`. */
     fun stableId(meta: UserscriptMeta): String {
         val raw = "${meta.namespace.trim()}|${meta.name.trim()}".lowercase()
-        val slug =
-            raw
-                .replace(Regex("[^a-z0-9]+"), "-")
-                .trim('-')
-                .take(40)
-                .ifEmpty { "script" }
+        val slug = raw.replace(Regex("[^a-z0-9]+"), "-").trim('-').take(40).ifEmpty { "script" }
         val hash = fnv1a64Hex(raw)
         return "$slug-${hash.take(12)}"
     }
@@ -101,7 +96,8 @@ object UserscriptMetadataParser {
 
         return when {
             leftPre == rightPre -> 0
-            leftPre == null -> 1 // release > pre-release
+            // Release always sorts higher than pre-release.
+            leftPre == null -> 1
             rightPre == null -> -1
             else -> comparePreRelease(leftPre, rightPre)
         }

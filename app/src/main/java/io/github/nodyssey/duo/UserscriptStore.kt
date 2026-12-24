@@ -127,11 +127,14 @@ class UserscriptStore(
                 true
             }
         if (removed) {
-            flushJobs.remove(scriptId)?.cancel()
-            dirtyScripts.remove(scriptId)
-            storageCaches.remove(scriptId)
-            runCatching { scriptFile(scriptId).delete() }
-            runCatching { storageFile(scriptId).delete() }
+            val lock = storageLocks.getOrPut(scriptId) { Any() }
+            synchronized(lock) {
+                flushJobs.remove(scriptId)?.cancel()
+                dirtyScripts.remove(scriptId)
+                storageCaches.remove(scriptId)
+                runCatching { scriptFile(scriptId).delete() }
+                runCatching { storageFile(scriptId).delete() }
+            }
             pruneUnreferencedRequires()
         }
         return removed
@@ -156,10 +159,11 @@ class UserscriptStore(
         val valueBytes = jsonValue.toByteArray(Charsets.UTF_8).size
         if (valueBytes > MAX_VALUE_BYTES) return false
 
-        val map = loadStorageMap(scriptId)
         val lock = storageLocks.getOrPut(scriptId) { Any() }
         val newSize: Int
         synchronized(lock) {
+            if (getScript(scriptId) == null) return false
+            val map = loadStorageMap(scriptId)
             var totalBytes = valueBytes + key.toByteArray(Charsets.UTF_8).size
             for ((k, v) in map) {
                 if (k == key) continue
@@ -193,20 +197,27 @@ class UserscriptStore(
 
     fun clearStorage(scriptId: String) {
         if (!isSafeId(scriptId)) return
-        flushJobs.remove(scriptId)?.cancel()
-        dirtyScripts.remove(scriptId)
-        loadStorageMap(scriptId).clear()
-        runCatching { storageFile(scriptId).delete() }
+        val lock = storageLocks.getOrPut(scriptId) { Any() }
+        synchronized(lock) {
+            flushJobs.remove(scriptId)?.cancel()
+            dirtyScripts.remove(scriptId)
+            loadStorageMap(scriptId).clear()
+            runCatching { storageFile(scriptId).delete() }
+        }
         updateStorageCount(scriptId, 0)
     }
 
     fun flushScript(scriptId: String) {
         if (!isSafeId(scriptId)) return
-        flushJobs.remove(scriptId)?.cancel()
-        if (!dirtyScripts.remove(scriptId)) return
-        val snapshot = loadStorageMap(scriptId).toMap()
-        val encoded = jsonCodec.encodeToString(snapshot)
-        atomicWriteText(storageFile(scriptId), encoded)
+        val lock = storageLocks.getOrPut(scriptId) { Any() }
+        synchronized(lock) {
+            flushJobs.remove(scriptId)?.cancel()
+            if (!dirtyScripts.remove(scriptId)) return
+            if (getScript(scriptId) == null) return
+            val snapshot = loadStorageMap(scriptId).toMap()
+            val encoded = jsonCodec.encodeToString(snapshot)
+            atomicWriteText(storageFile(scriptId), encoded)
+        }
     }
 
     fun flushAll() {
@@ -395,12 +406,17 @@ class UserscriptStore(
             target: File,
             content: String,
         ) {
-            target.parentFile?.mkdirs()
-            val tmp = File(target.parentFile, "${target.name}.tmp")
-            tmp.writeText(content, Charsets.UTF_8)
-            if (!tmp.renameTo(target)) {
-                if (target.exists()) target.delete()
-                check(tmp.renameTo(target)) { "Failed to rename ${tmp.path} to ${target.path}" }
+            val parent = target.parentFile ?: File(".")
+            parent.mkdirs()
+            val tmp = File(parent, "${target.name}.${Thread.currentThread().id}.${System.nanoTime()}.tmp")
+            try {
+                tmp.writeText(content, Charsets.UTF_8)
+                if (!tmp.renameTo(target)) {
+                    if (target.exists()) target.delete()
+                    check(tmp.renameTo(target)) { "Failed to rename ${tmp.path} to ${target.path}" }
+                }
+            } finally {
+                if (tmp.exists()) runCatching { tmp.delete() }
             }
         }
     }

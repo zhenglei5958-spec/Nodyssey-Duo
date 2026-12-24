@@ -8,7 +8,6 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class DuoTrustScoreTest {
-
     @Test
     fun `steady veteran account produces exact stability anomaly and combined score`() {
         val nowMillis = 1_766_534_400_000L // arbitrary fixed timestamp

@@ -24,6 +24,11 @@ import java.nio.charset.Charset
 import java.nio.file.Files
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 class UserscriptStoreAndBridgeTest {
     private lateinit var tempDir: File
@@ -231,5 +236,113 @@ class UserscriptStoreAndBridgeTest {
             )
         assertEquals("error", blockedRedirect.event)
         assertTrue(blockedRedirect.error.orEmpty().contains("@connect"))
+    }
+
+    @Test
+    fun storeHandlesConcurrentFlushAndBlocksPostRemoveResurrection() {
+        val source = "// ==UserScript==\n// @name Concurrency\n// @namespace ns\n// @version 1.0\n// ==/UserScript==\n0;"
+        val meta = UserscriptMetadataParser.parse(source)!!
+        val id = UserscriptMetadataParser.stableId(meta)
+        store.upsertScript(
+            InstalledUserscript(
+                id = id,
+                meta = meta,
+                sha256 = UserscriptStore.sha256Hex(source.toByteArray()),
+                installedAtMillis = 1L,
+                updatedAtMillis = 1L,
+            ),
+            source,
+        )
+
+        val pool = Executors.newFixedThreadPool(4)
+        val errors = ConcurrentHashMap.newKeySet<Throwable>()
+        val done = CountDownLatch(4)
+        for (t in 0 until 4) {
+            pool.execute {
+                try {
+                    for (i in 0 until 40) {
+                        store.gmSetValue(id, "k-$t-$i", """{"v":$i}""")
+                        store.flushScript(id)
+                    }
+                } catch (e: Throwable) {
+                    errors.add(e)
+                } finally {
+                    done.countDown()
+                }
+            }
+        }
+        assertTrue(done.await(15, TimeUnit.SECONDS))
+        pool.shutdownNow()
+        assertTrue("Unexpected flush errors: $errors", errors.isEmpty())
+        assertEquals("""{"v":39}""", UserscriptStore(tempDir, scope).gmGetValue(id, "k-0-39"))
+
+        assertTrue(store.removeScript(id))
+        assertFalse(store.gmSetValue(id, "ghost", "\"nope\""))
+        store.flushScript(id)
+        assertFalse(File(tempDir, "storage/$id.json").exists())
+    }
+
+    @Test
+    fun redactsSensitiveTokensAndScopesSessionCancellation() {
+        val redacted =
+            UserscriptLogRedactor.redact(
+                "POST https://api.nodeimage.com/api/upload?api_key=abc123&token=xyz Authorization: Bearer secret1 X-API-Key: k99 Cookie: sid=42",
+            )
+        assertFalse(redacted.contains("abc123"))
+        assertFalse(redacted.contains("xyz"))
+        assertFalse(redacted.contains("secret1"))
+        assertFalse(redacted.contains("k99"))
+        assertFalse(redacted.contains("sid=42"))
+
+        val flushed = AtomicInteger(0)
+        val cookies =
+            object : GmCookieBridge {
+                override fun getCookie(url: String): String? = null
+
+                override fun setCookie(
+                    url: String,
+                    setCookieHeader: String,
+                ) = Unit
+
+                override fun flush() {
+                    flushed.incrementAndGet()
+                }
+            }
+        server.createContext("/slow") { ex ->
+            try {
+                Thread.sleep(500)
+                ex.responseHeaders.add("Set-Cookie", "a=1; Path=/")
+                val body = "done".toByteArray()
+                ex.sendResponseHeaders(200, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            } catch (_: Exception) {
+                ex.close()
+            }
+        }
+
+        val bridge = UserscriptGmHttpBridge(OkHttpClient(), cookieBridge = cookies)
+        val meta = UserscriptMeta(name = "SessionTest", connect = listOf("127.0.0.1"))
+        val latch = CountDownLatch(2)
+        val eventA = AtomicReference<String>()
+        val eventB = AtomicReference<String>()
+        val reqJson = """{"url":"http://127.0.0.1:$port/slow","withCredentials":true}"""
+
+        bridge.start("req-a", meta, "www.nodeseek.com", reqJson, sessionId = "sess-a") { payload ->
+            if (payload.event != "progress") {
+                eventA.set(payload.event)
+                latch.countDown()
+            }
+        }
+        bridge.start("req-b", meta, "www.nodeseek.com", reqJson, sessionId = "sess-b") { payload ->
+            if (payload.event != "progress") {
+                eventB.set(payload.event)
+                latch.countDown()
+            }
+        }
+        bridge.cancelSession("sess-a")
+        assertTrue(latch.await(10, TimeUnit.SECONDS))
+        assertEquals("abort", eventA.get())
+        assertEquals("load", eventB.get())
+        assertTrue(flushed.get() >= 1)
     }
 }

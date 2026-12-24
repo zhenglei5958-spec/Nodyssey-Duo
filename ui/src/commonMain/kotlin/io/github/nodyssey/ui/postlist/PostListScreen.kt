@@ -1113,7 +1113,6 @@ private fun BoardFeed(
                         top = Spacing.xs,
                         bottom = FeedBottomClearance + bottomInset,
                     ),
-                    verticalArrangement = Arrangement.spacedBy(LayerCardGap),
                 ) {
                     items(
                         count = posts.itemCount,
@@ -1127,7 +1126,10 @@ private fun BoardFeed(
                         // one. Skipping it would collapse the space it is holding and
                         // undo the stable indices placeholders were turned on for.
                         when (val post = posts[index]) {
-                            null -> FeedRowPlaceholder()
+                            null ->
+                                Box(Modifier.padding(bottom = LayerCardGap)) {
+                                    FeedRowPlaceholder()
+                                }
 
                             else ->
                                 PostRow(
@@ -1136,6 +1138,9 @@ private fun BoardFeed(
                                         if (sharedWithThread) transitionPostId = post.summary.postId
                                         onPostClick(post)
                                     },
+                                    // Per-item bottom spacing instead of spacedBy() so hidden rows
+                                    // (rank gate / OFFICIAL blacklist / keyword HIDE) leave zero gap.
+                                    modifier = Modifier.padding(bottom = LayerCardGap),
                                     sharedWithThread = sharedWithThread && post.summary.postId == transitionPostId,
                                     duoGapsStore = duoGapsStore,
                                     duoMyRank = duoMyRank,

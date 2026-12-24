@@ -35,6 +35,8 @@ interface GmCookieBridge {
         url: String,
         setCookieHeader: String,
     )
+
+    fun flush() {}
 }
 
 object AndroidGmCookieBridge : GmCookieBridge {
@@ -45,6 +47,10 @@ object AndroidGmCookieBridge : GmCookieBridge {
         setCookieHeader: String,
     ) {
         runCatching { CookieManager.getInstance().setCookie(url, setCookieHeader) }
+    }
+
+    override fun flush() {
+        runCatching { CookieManager.getInstance().flush() }
     }
 }
 
@@ -131,7 +137,9 @@ class UserscriptGmHttpBridge(
             Thread(runnable, "gm-xhr-${workerSeq.getAndIncrement()}").apply { isDaemon = true }
         }
 
-    private class ActiveRequest {
+    private class ActiveRequest(
+        val sessionId: String,
+    ) {
         val cancelled = AtomicBoolean(false)
 
         @Volatile
@@ -143,6 +151,7 @@ class UserscriptGmHttpBridge(
         meta: UserscriptMeta,
         pageHost: String?,
         requestJson: String,
+        sessionId: String = DEFAULT_SESSION,
         onEvent: (GmXhrResponsePayload) -> Unit,
     ): Boolean {
         val spec =
@@ -151,14 +160,14 @@ class UserscriptGmHttpBridge(
                     onEvent(GmXhrResponsePayload(event = "error", error = "Invalid request: ${err.message}"))
                     return false
                 }
-        val active = ActiveRequest()
+        val active = ActiveRequest(sessionId)
         activeCalls[requestId] = active
         executor.execute {
             try {
                 val result = executeBlocking(spec, meta, pageHost, active, onEvent)
                 onEvent(result)
             } finally {
-                activeCalls.remove(requestId)
+                activeCalls.remove(requestId, active)
             }
         }
         return true
@@ -170,11 +179,22 @@ class UserscriptGmHttpBridge(
         active.call?.cancel()
     }
 
+    /** Cancels only requests started by [sessionId] so closing one screen leaves others running. */
+    fun cancelSession(sessionId: String) {
+        for ((id, active) in activeCalls) {
+            if (active.sessionId == sessionId) {
+                active.cancelled.set(true)
+                active.call?.cancel()
+                activeCalls.remove(id, active)
+            }
+        }
+    }
+
     fun cancelAll() {
         for ((id, active) in activeCalls) {
             active.cancelled.set(true)
             active.call?.cancel()
-            activeCalls.remove(id)
+            activeCalls.remove(id, active)
         }
     }
 
@@ -183,7 +203,7 @@ class UserscriptGmHttpBridge(
         meta: UserscriptMeta,
         pageHost: String?,
         onProgress: ((GmXhrResponsePayload) -> Unit)? = null,
-    ): GmXhrResponsePayload = executeBlocking(spec, meta, pageHost, ActiveRequest(), onProgress)
+    ): GmXhrResponsePayload = executeBlocking(spec, meta, pageHost, ActiveRequest(DEFAULT_SESSION), onProgress)
 
     private fun executeBlocking(
         spec: GmXhrRequestSpec,
@@ -238,6 +258,10 @@ class UserscriptGmHttpBridge(
 
             val call = requestClient.newCall(requestBuilder.build())
             active.call = call
+            if (active.cancelled.get()) {
+                call.cancel()
+                return GmXhrResponsePayload(event = "abort", finalUrl = currentUrl.toString())
+            }
             val response: Response
             try {
                 response = call.execute()
@@ -263,10 +287,15 @@ class UserscriptGmHttpBridge(
 
             response.use { res ->
                 if (sendCookies) {
+                    var wroteCookie = false
                     res.headers("Set-Cookie").forEach { setCookie ->
                         if (!setCookie.contains("Partitioned", ignoreCase = true)) {
                             cookieBridge.setCookie(currentUrl.toString(), setCookie)
+                            wroteCookie = true
                         }
+                    }
+                    if (wroteCookie) {
+                        cookieBridge.flush()
                     }
                 }
 
@@ -325,6 +354,17 @@ class UserscriptGmHttpBridge(
             res.headers.joinToString("\r\n") { (name, value) -> "$name: $value" }
         val responseBody = res.body
         val expectedLength = responseBody.contentLength()
+        val normalizedType = spec.responseType.trim().lowercase()
+        val isBinary = normalizedType == "arraybuffer" || normalizedType == "blob"
+        val maxBytes = if (isBinary) MAX_BINARY_RESPONSE_BYTES else MAX_TEXT_RESPONSE_BYTES
+        if (expectedLength > maxBytes) {
+            return GmXhrResponsePayload(
+                event = "error",
+                status = res.code,
+                finalUrl = finalUrl,
+                error = "Response exceeded $maxBytes bytes",
+            )
+        }
         val out = ByteArrayOutputStream()
         val buffer = ByteArray(READ_BUFFER_BYTES)
         var loaded = 0L
@@ -338,12 +378,12 @@ class UserscriptGmHttpBridge(
                     val n = stream.read(buffer)
                     if (n < 0) break
                     loaded += n
-                    if (loaded > MAX_RESPONSE_BYTES) {
+                    if (loaded > maxBytes) {
                         return GmXhrResponsePayload(
                             event = "error",
                             status = res.code,
                             finalUrl = finalUrl,
-                            error = "Response exceeded $MAX_RESPONSE_BYTES bytes",
+                            error = "Response exceeded $maxBytes bytes",
                         )
                     }
                     out.write(buffer, 0, n)
@@ -374,10 +414,9 @@ class UserscriptGmHttpBridge(
 
         val bytes = out.toByteArray()
         val mimeHeader = spec.overrideMimeType?.takeIf { it.isNotBlank() } ?: res.header("Content-Type")
-        val normalizedType = spec.responseType.trim().lowercase()
         val responseMime = mimeHeader?.substringBefore(';')?.trim()?.ifEmpty { null }
 
-        return if (normalizedType == "arraybuffer" || normalizedType == "blob") {
+        return if (isBinary) {
             GmXhrResponsePayload(
                 event = "load",
                 status = res.code,
@@ -439,16 +478,19 @@ class UserscriptGmHttpBridge(
                 }
                 builder.build()
             }
+
             "base64" -> {
                 val bytes =
                     spec.data?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() } ?: ByteArray(0)
                 val mediaType = (explicitContentType ?: "application/octet-stream").toMediaTypeOrNull()
                 bytes.toRequestBody(mediaType)
             }
+
             "text" -> {
                 val mediaType = (explicitContentType ?: "text/plain;charset=UTF-8").toMediaTypeOrNull()
                 spec.data.orEmpty().toRequestBody(mediaType)
             }
+
             else -> {
                 if (spec.data != null) {
                     val mediaType = (explicitContentType ?: "text/plain;charset=UTF-8").toMediaTypeOrNull()
@@ -478,11 +520,13 @@ class UserscriptGmHttpBridge(
     ): Boolean = left.scheme == right.scheme && left.host == right.host && left.port == right.port
 
     companion object {
+        private const val DEFAULT_SESSION = "default"
         private const val MAX_CONCURRENT_REQUESTS = 8
         private const val MIN_TIMEOUT_MS = 1_000L
         private const val MAX_TIMEOUT_MS = 120_000L
         private const val MAX_REDIRECTS = 10
-        private const val MAX_RESPONSE_BYTES = 20 * 1024 * 1024L
+        private const val MAX_BINARY_RESPONSE_BYTES = 8 * 1024 * 1024L
+        private const val MAX_TEXT_RESPONSE_BYTES = 12 * 1024 * 1024L
         private const val READ_BUFFER_BYTES = 16 * 1024
         private const val PROGRESS_THROTTLE_MS = 150L
         private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)

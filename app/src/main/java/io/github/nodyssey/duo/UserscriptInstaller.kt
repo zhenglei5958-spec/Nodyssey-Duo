@@ -110,7 +110,7 @@ class UserscriptInstaller(
                     } else {
                         fetchText(downloadUrl, MAX_SCRIPT_BYTES)
                     }
-                val updated = installParsed(newSource, sourceUrl = downloadUrl)
+                val updated = installParsed(newSource, sourceUrl = downloadUrl, targetScriptId = current.id)
                 UserscriptUpdateResult(
                     scriptId = updated.id,
                     scriptName = updated.meta.name,
@@ -131,6 +131,7 @@ class UserscriptInstaller(
     private fun installParsed(
         source: String,
         sourceUrl: String?,
+        targetScriptId: String? = null,
     ): InstalledUserscript {
         require(source.isNotBlank()) { "Script source is empty" }
         require(source.toByteArray(Charsets.UTF_8).size <= MAX_SCRIPT_BYTES) {
@@ -139,7 +140,7 @@ class UserscriptInstaller(
         val meta =
             UserscriptMetadataParser.parse(source)
                 ?: error("Missing valid ==UserScript== header or @name")
-        val id = UserscriptMetadataParser.stableId(meta)
+        val id = targetScriptId ?: UserscriptMetadataParser.stableId(meta)
         val existing = store.getScript(id)
 
         val cachedRequires = LinkedHashMap<String, String>()

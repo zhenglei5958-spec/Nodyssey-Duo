@@ -50,6 +50,7 @@ class DuoGapsStore(
     private var rulesSaveJob: Job? = null
     private var lowLevelSaveJob: Job? = null
     private var relationsSaveJob: Job? = null
+
     @Volatile
     private var rulesDirty = false
 
@@ -76,27 +77,40 @@ class DuoGapsStore(
 
     val relations: StateFlow<DuoRelationSnapshot> = relationStore.snapshot
 
-    suspend fun load() {
-        val rulesRaw = keyValueStore.read(KEY_RULES)
-        val lowLevelRaw = keyValueStore.read(KEY_LOW_LEVEL_HIDE)
-        val relationsRaw = keyValueStore.read(KEY_RELATIONS)
+    suspend fun load(forceReload: Boolean = false) {
+        persistMutex.withLock {
+            if (_isLoaded.value && !forceReload) return@withLock
 
-        if (!rulesRaw.isNullOrBlank()) {
-            val decoded = runCatching { json.decodeFromString<PersistedKeywordRules>(rulesRaw) }.getOrNull()
-            if (decoded != null) {
-                _keywordFilterEnabled.value = decoded.enabled
-                val list = decoded.rules.map { (pattern, entry) -> entry.toRule(pattern) }
-                _keywordRules.value = list
-                _compiledRules.value = DuoRuleMatcher.compile(list)
+            if (!rulesDirty) {
+                val rulesRaw = keyValueStore.read(KEY_RULES)
+                if (!rulesDirty && !rulesRaw.isNullOrBlank()) {
+                    val decoded = runCatching {
+                        json.decodeFromString(PersistedKeywordRules.serializer(), rulesRaw)
+                    }.getOrNull()
+                    if (decoded != null && !rulesDirty) {
+                        _keywordFilterEnabled.value = decoded.enabled
+                        val list = decoded.rules.map { (pattern, entry) -> entry.toRule(pattern) }
+                        _keywordRules.value = list
+                        _compiledRules.value = DuoRuleMatcher.compile(list)
+                    }
+                }
             }
+            if (!lowLevelDirty) {
+                val lowLevelRaw = keyValueStore.read(KEY_LOW_LEVEL_HIDE)
+                if (!lowLevelDirty && !lowLevelRaw.isNullOrBlank()) {
+                    _lowLevelHideEnabled.value = lowLevelRaw.toBooleanStrictOrNull() ?: true
+                }
+            }
+            if (!relationsDirty) {
+                val relationsRaw = keyValueStore.read(KEY_RELATIONS)
+                if (!relationsDirty && !relationsRaw.isNullOrBlank()) {
+                    DuoRelationStore.decodeSnapshot(relationsRaw, json)?.let { snapshot ->
+                        if (!relationsDirty) relationStore.replaceSnapshot(snapshot)
+                    }
+                }
+            }
+            _isLoaded.value = true
         }
-        if (!lowLevelRaw.isNullOrBlank()) {
-            _lowLevelHideEnabled.value = lowLevelRaw.toBooleanStrictOrNull() ?: true
-        }
-        if (!relationsRaw.isNullOrBlank()) {
-            DuoRelationStore.decodeSnapshot(relationsRaw, json)?.let(relationStore::replaceSnapshot)
-        }
-        _isLoaded.value = true
     }
 
     fun setKeywordFilterEnabled(enabled: Boolean) {
@@ -250,7 +264,9 @@ class DuoGapsStore(
         rulesSaveJob?.cancel()
         rulesSaveJob = scope.launch {
             if (persistDebounceMillis > 0L) delay(persistDebounceMillis)
-            persistMutex.withLock { writeRulesNow() }
+            persistMutex.withLock {
+                if (rulesDirty) writeRulesNow()
+            }
         }
     }
 
@@ -259,7 +275,9 @@ class DuoGapsStore(
         lowLevelSaveJob?.cancel()
         lowLevelSaveJob = scope.launch {
             if (persistDebounceMillis > 0L) delay(persistDebounceMillis)
-            persistMutex.withLock { writeLowLevelNow() }
+            persistMutex.withLock {
+                if (lowLevelDirty) writeLowLevelNow()
+            }
         }
     }
 
@@ -268,7 +286,9 @@ class DuoGapsStore(
         relationsSaveJob?.cancel()
         relationsSaveJob = scope.launch {
             if (persistDebounceMillis > 0L) delay(persistDebounceMillis)
-            persistMutex.withLock { writeRelationsNow() }
+            persistMutex.withLock {
+                if (relationsDirty) writeRelationsNow()
+            }
         }
     }
 

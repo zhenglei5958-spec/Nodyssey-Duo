@@ -104,14 +104,14 @@ data class DuoKeywordRuleEntryJson(
         } else {
             DuoKeywordRuleType.BLOCK
         }
-        val ruleMode = when (ruleType) {
-            DuoKeywordRuleType.HIGHLIGHT -> DuoKeywordAction.HIGHLIGHT
-            DuoKeywordRuleType.BLOCK -> if (mode.equals("hide", ignoreCase = true)) {
+        val ruleMode =
+            if (ruleType == DuoKeywordRuleType.HIGHLIGHT) {
+                DuoKeywordAction.HIGHLIGHT
+            } else if (mode.equals("hide", ignoreCase = true)) {
                 DuoKeywordAction.HIDE
             } else {
                 DuoKeywordAction.FOLD
             }
-        }
         return DuoKeywordRule(
             pattern = pattern,
             type = ruleType,

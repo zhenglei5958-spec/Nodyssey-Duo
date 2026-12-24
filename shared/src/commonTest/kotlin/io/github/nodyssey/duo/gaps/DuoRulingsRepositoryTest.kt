@@ -13,7 +13,6 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class DuoRulingsRepositoryTest {
-
     @Test
     fun `buildUrl percent encodes UTF-8 and preserves username case`() {
         val url = DuoRulingsRepository.buildUrl("Alice 测试")

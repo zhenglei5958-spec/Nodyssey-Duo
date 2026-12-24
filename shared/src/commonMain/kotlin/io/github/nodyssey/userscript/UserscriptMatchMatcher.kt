@@ -59,13 +59,16 @@ object UserscriptMatchMatcher {
             if (rule.isEmpty()) continue
             when {
                 rule == "*" -> return true
+
                 rule == "self" -> {
                     if (!normalizedPageHost.isNullOrEmpty() && targetHost == normalizedPageHost) return true
                 }
+
                 rule.startsWith("*.") -> {
                     val suffix = rule.removePrefix("*.")
                     if (suffix.isNotEmpty() && targetHost.endsWith(".$suffix")) return true
                 }
+
                 else -> {
                     val ruleHost = rule.removePrefix("[").removeSuffix("]")
                     val cleanTarget = targetHost.removePrefix("[").removeSuffix("]")
@@ -133,11 +136,14 @@ object UserscriptMatchMatcher {
 
         return when {
             patHost == "*" -> true
+
             patHost.startsWith("*.") -> {
                 val base = patHost.removePrefix("*.")
                 targetHost == base || targetHost.endsWith(".$base")
             }
+
             patHost.contains('*') -> globToRegex(patHost).matches(targetHost)
+
             else -> targetHost == patHost
         }
     }

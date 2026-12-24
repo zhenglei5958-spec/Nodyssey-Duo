@@ -318,6 +318,7 @@ internal fun UserscriptManagerContent(
             onSaved = { ok ->
                 val succeeded = ok && !lastExportEmpty
                 lastExportEmpty = false
+                pendingExportJson = null
                 scope.launch {
                     notify(
                         getString(
@@ -473,6 +474,7 @@ internal fun UserscriptManagerContent(
                                     when {
                                         res.error != null ->
                                             getString(Res.string.duo_engine_update_failed, res.error)
+
                                         res.updated && res.remoteVersion != null ->
                                             getString(
                                                 Res.string.duo_engine_update_done,
@@ -480,6 +482,7 @@ internal fun UserscriptManagerContent(
                                                 res.currentVersion,
                                                 res.remoteVersion,
                                             )
+
                                         else ->
                                             getString(Res.string.duo_engine_update_none, res.currentVersion)
                                     }
@@ -788,8 +791,7 @@ private fun InstalledScriptCard(
                 )
             }
             Text(
-                text =
-                stringResource(
+                text = stringResource(
                     Res.string.duo_engine_script_meta,
                     script.meta.version,
                     script.meta.match.size + script.meta.include.size,

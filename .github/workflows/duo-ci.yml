@@ -70,9 +70,6 @@ jobs:
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-37.1"
           fi
 
-      - name: Check formatting
-        run: ./gradlew spotlessCheck $GRADLE_ARGS
-
       # Exact task names across modules:
       # - :app -> testDebugUnitTest
       # - :shared, :ui, :designsys, :richtext (KMP) -> testAndroidHostTest, jvmTest
@@ -90,6 +87,7 @@ jobs:
           if [ "${{ inputs.low_ram_runner }}" = "true" ]; then ./gradlew --stop; fi
 
       - name: Assemble debug APK
+        id: assemble
         run: ./gradlew :app:assembleDebug $GRADLE_ARGS
 
       - name: Check Room schemas are committed
@@ -119,7 +117,26 @@ jobs:
             exit 1
           fi
 
+      # Run Spotless last with `!cancelled()` so a single run reveals compile, test, lint, and
+      # formatting issues together while still strictly failing CI on any violation.
+      - name: Check formatting
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          if ! ./gradlew spotlessCheck --continue $GRADLE_ARGS; then
+            echo "::error::Spotless formatting check failed. Run './gradlew spotlessApply' locally to fix." >&2
+            mkdir -p spotless-report
+            # Temporarily capture full untruncated patch (fails the step regardless).
+            ./gradlew spotlessApply --continue $GRADLE_ARGS || true
+            git --no-pager diff -- '*.kt' '*.kts' > spotless-report/spotless.patch || true
+            echo "::group::Full Spotless formatting diff"
+            cat spotless-report/spotless.patch
+            echo "::endgroup::"
+            exit 1
+          fi
+
       - name: Upload debug APK artifact
+        if: ${{ !cancelled() && steps.assemble.outcome == 'success' }}
         uses: actions/upload-artifact@v7
         with:
           name: nodyssey-duo-debug-apk
@@ -135,6 +152,7 @@ jobs:
           path: |
             */build/reports/
             */build/test-results/
+            spotless-report/spotless.patch
           retention-days: 14
           if-no-files-found: ignore
 

@@ -207,10 +207,10 @@ object DuoRuleMatcher {
         if (body.isEmpty()) return null
         val options = mutableSetOf(RegexOption.IGNORE_CASE)
         for (flag in flags) {
+            // Ignore JS-specific global/sticky/unicode flags cleanly.
             when (flag.lowercaseChar()) {
                 'm' -> options += RegexOption.MULTILINE
                 's' -> options += RegexOption.DOT_MATCHES_ALL
-                // Ignore JS-specific global/sticky/unicode flags cleanly.
                 else -> Unit
             }
         }

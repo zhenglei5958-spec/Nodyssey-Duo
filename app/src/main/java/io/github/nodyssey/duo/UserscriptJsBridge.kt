@@ -69,16 +69,26 @@ class UserscriptJsBridge(
     private val _menuCommands = MutableStateFlow<List<UserscriptMenuCommand>>(emptyList())
     val menuCommands: StateFlow<List<UserscriptMenuCommand>> = _menuCommands.asStateFlow()
 
+    val sessionId: String = newSecret()
+
     @Volatile
     private var currentSecret: String = newSecret()
 
-    /** Rotates the per-document secret and clears menu commands registered by the previous page. */
+    @Volatile
+    private var currentDispatchSecret: String = newSecret()
+
+    @Volatile
+    private var currentDispatchName: String = newDispatchName()
+
+    /** Rotates document secrets and clears menu commands registered by the previous page. */
     fun resetForNewDocument(): String {
-        httpBridge.cancelAll()
+        httpBridge.cancelSession(sessionId)
         menuCommandsMap.clear()
         _menuCommands.value = emptyList()
         val secret = newSecret()
         currentSecret = secret
+        currentDispatchSecret = newSecret()
+        currentDispatchName = newDispatchName()
         return secret
     }
 
@@ -88,9 +98,12 @@ class UserscriptJsBridge(
     fun invokeMenuCommand(commandId: String) {
         val cmd = menuCommandsMap[commandId] ?: return
         val wv = webViewProvider() ?: return
-        val secret = currentSecret
+        val dispatchName = currentDispatchName
+        val dispatchSecret = currentDispatchSecret
         wv.post {
-            val js = "window.__ndGmMenuInvoke&&window.__ndGmMenuInvoke(${jsString(secret)},${jsString(cmd.id)});"
+            val js =
+                "var __d=window[${jsString(dispatchName)}];" +
+                    "__d&&__d.menu&&__d.menu(${jsString(dispatchSecret)},${jsString(cmd.scriptId)},${jsString(cmd.id)});"
             wv.evaluateJavascript(js, null)
         }
     }
@@ -215,6 +228,12 @@ class UserscriptJsBridge(
     }
 
     @JavascriptInterface
+    fun gmIsActive(
+        secret: String,
+        scriptId: String,
+    ): Boolean = authorize(secret, scriptId) != null
+
+    @JavascriptInterface
     fun gmXhrStart(
         secret: String,
         scriptId: String,
@@ -223,14 +242,16 @@ class UserscriptJsBridge(
     ): Boolean {
         val script = authorize(secret, scriptId) ?: return false
         val pageHost = UserscriptMatchMatcher.hostOf(mainFrameUrlProvider())
-        return httpBridge.start(requestId, script.meta, pageHost) { payload ->
+        val dispatchName = currentDispatchName
+        val dispatchSecret = currentDispatchSecret
+        return httpBridge.start(requestId, script.meta, pageHost, requestJson, sessionId = sessionId) { payload ->
             val wv = webViewProvider() ?: return@start
             if (secret != currentSecret) return@start
             val encoded = jsonCodec.encodeToString(GmXhrResponsePayload.serializer(), payload)
             wv.post {
                 val js =
-                    "window.__ndGmXhrEmit&&window.__ndGmXhrEmit(" +
-                        "${jsString(secret)},${jsString(requestId)},${jsString(encoded)});"
+                    "var __d=window[${jsString(dispatchName)}];" +
+                        "__d&&__d.xhr&&__d.xhr(${jsString(dispatchSecret)},${jsString(script.id)},${jsString(requestId)},${jsString(encoded)});"
                 wv.evaluateJavascript(js, null)
             }
         }
@@ -284,6 +305,8 @@ class UserscriptJsBridge(
         source: String,
         requireSources: List<String>,
         secret: String,
+        dispatchName: String = currentDispatchName,
+        dispatchSecret: String = currentDispatchSecret,
     ): String {
         val infoJson =
             JSONObject()
@@ -300,6 +323,8 @@ class UserscriptJsBridge(
                 .put("scriptHandler", "NodysseyDuo")
                 .put("version", ENGINE_VERSION)
                 .toString()
+                .replace("\u2028", "\\u2028")
+                .replace("\u2029", "\\u2029")
 
         val requiresBlock =
             requireSources.joinToString("\n;\n") { code ->
@@ -313,6 +338,8 @@ class UserscriptJsBridge(
             appendLine("var __ndNative = window.$BRIDGE_NAME;")
             appendLine("if (!__ndNative) return;")
             appendLine("var __ndSecret = ${jsString(secret)};")
+            appendLine("var __ndDispatchName = ${jsString(dispatchName)};")
+            appendLine("var __ndDispatchSecret = ${jsString(dispatchSecret)};")
             appendLine("var __ndScriptId = ${jsString(script.id)};")
             appendLine("var __ndDoneSym = Symbol.for('nodyssey.duo.executed');")
             appendLine("var __ndDone = window[__ndDoneSym];")
@@ -322,69 +349,81 @@ class UserscriptJsBridge(
             appendLine("var __ndLog = function(lvl, msg){ try { __ndNative.gmLog(__ndSecret, __ndScriptId, String(lvl), String(msg)); } catch(_) {} };")
             appendLine(
                 """
-                var __ndRegSym = Symbol.for('nodyssey.duo.registry');
-                var __ndReg = window[__ndRegSym];
-                if (!__ndReg) {
-                  __ndReg = { secret: __ndSecret, blobScriptId: __ndScriptId, menus: Object.create(null), xhrs: Object.create(null), seq: 0, installed: false };
-                  Object.defineProperty(window, __ndRegSym, { value: __ndReg, enumerable: false, configurable: false });
-                } else if (__ndReg.secret !== __ndSecret) {
-                  __ndReg.secret = __ndSecret; __ndReg.blobScriptId = __ndScriptId; __ndReg.menus = Object.create(null); __ndReg.xhrs = Object.create(null);
-                } else {
-                  __ndReg.blobScriptId = __ndScriptId;
+                // Bridge secret stays strictly in this lexical closure — NEVER stored on window or Symbol.for().
+                var __ndMenus = Object.create(null);
+                var __ndXhrs = Object.create(null);
+                var __ndSeq = 0;
+                var __ndDispatcher = window[__ndDispatchName];
+                if (!__ndDispatcher) {
+                  var __ndSinks = Object.create(null);
+                  __ndDispatcher = {
+                    register: function(dsec, sid, sink) {
+                      if (dsec !== __ndDispatchSecret) return;
+                      __ndSinks[sid] = sink;
+                    },
+                    menu: function(dsec, sid, cid) {
+                      if (dsec !== __ndDispatchSecret) return;
+                      var s = __ndSinks[sid];
+                      if (s && s.menu) s.menu(cid);
+                    },
+                    xhr: function(dsec, sid, rid, raw) {
+                      if (dsec !== __ndDispatchSecret) return;
+                      var s = __ndSinks[sid];
+                      if (s && s.xhr) s.xhr(rid, raw);
+                    }
+                  };
+                  Object.defineProperty(window, __ndDispatchName, { value: __ndDispatcher, enumerable: false, configurable: true });
                 }
-                if (!__ndReg.installed) {
-                  __ndReg.installed = true;
-                  Object.defineProperty(window, '__ndGmMenuInvoke', {
-                    value: function(sec, cid) {
-                      if (sec !== __ndReg.secret) return;
-                      var fn = __ndReg.menus[cid];
-                      if (typeof fn === 'function') { try { fn(); } catch(e) { __ndLog('error', 'menu cmd error: ' + e); } }
-                    },
-                    enumerable: false, configurable: true
-                  });
-                  Object.defineProperty(window, '__ndGmXhrEmit', {
-                    value: function(sec, rid, raw) {
-                      if (sec !== __ndReg.secret) return;
-                      var cb = __ndReg.xhrs[rid];
-                      if (!cb) return;
-                      var p;
-                      try { p = JSON.parse(raw); } catch(e) { return; }
-                      if (p.event !== 'progress') delete __ndReg.xhrs[rid];
-                      cb(p);
-                    },
-                    enumerable: false, configurable: true
-                  });
-                  // Intercept blob: <a download> clicks so backup JSON / PNG exports save on Android.
-                  document.addEventListener('click', function(ev) {
-                    var a = ev.target && ev.target.closest ? ev.target.closest('a[download][href^="blob:"]') : null;
-                    if (!a) return;
-                    var href = a.href;
-                    var fname = a.getAttribute('download') || 'download.bin';
-                    ev.preventDefault();
-                    fetch(href).then(function(r){ return r.blob(); }).then(function(blob) {
-                      var fr = new FileReader();
-                      fr.onload = function() {
-                        var res = String(fr.result || '');
-                        var idx = res.indexOf(',');
-                        var b64 = idx >= 0 ? res.slice(idx + 1) : '';
-                        __ndNative.gmBlobDownload(__ndReg.secret, __ndReg.blobScriptId, fname, blob.type || 'application/octet-stream', b64);
-                      };
-                      fr.readAsDataURL(blob);
-                    }).catch(function(e){ __ndLog('error', 'blob download failed: ' + e); });
-                  }, true);
-                  // Android WebView backdrop-filter + soft keyboard blank repaint nudge.
-                  if (window.visualViewport) {
-                    var __ndRepaintTimer = 0;
-                    window.visualViewport.addEventListener('resize', function() {
-                      clearTimeout(__ndRepaintTimer);
-                      __ndRepaintTimer = setTimeout(function() {
-                        var el = document.documentElement;
-                        if (!el) return;
-                        el.style.willChange = 'transform';
-                        requestAnimationFrame(function(){ requestAnimationFrame(function(){ el.style.removeProperty('will-change'); }); });
-                      }, 150);
-                    });
+                __ndDispatcher.register(__ndDispatchSecret, __ndScriptId, {
+                  menu: function(cid) {
+                    var fn = __ndMenus[cid];
+                    if (typeof fn === 'function') { try { fn(); } catch(e) { __ndLog('error', 'menu cmd error: ' + e); } }
+                  },
+                  xhr: function(rid, raw) {
+                    var cb = __ndXhrs[rid];
+                    if (!cb) return;
+                    var p;
+                    try { p = JSON.parse(raw); } catch(e) { return; }
+                    if (p.event !== 'progress') delete __ndXhrs[rid];
+                    cb(p);
                   }
+                });
+                // Intercept blob: <a download> clicks so backup JSON / PNG exports save on Android.
+                var __ndBlobSym = Symbol.for('nodyssey.duo.blobHandled');
+                document.addEventListener('click', function(ev) {
+                  if (ev[__ndBlobSym]) return;
+                  var a = ev.target && ev.target.closest ? ev.target.closest('a[download][href^="blob:"]') : null;
+                  if (!a) return;
+                  if (!__ndNative.gmIsActive(__ndSecret, __ndScriptId)) return;
+                  ev[__ndBlobSym] = true;
+                  var href = a.href;
+                  var fname = a.getAttribute('download') || 'download.bin';
+                  ev.preventDefault();
+                  fetch(href).then(function(r){ return r.blob(); }).then(function(blob) {
+                    var fr = new FileReader();
+                    fr.onload = function() {
+                      var res = String(fr.result || '');
+                      var idx = res.indexOf(',');
+                      var b64 = idx >= 0 ? res.slice(idx + 1) : '';
+                      __ndNative.gmBlobDownload(__ndSecret, __ndScriptId, fname, blob.type || 'application/octet-stream', b64);
+                    };
+                    fr.readAsDataURL(blob);
+                  }).catch(function(e){ __ndLog('error', 'blob download failed: ' + e); });
+                }, true);
+                // Android WebView backdrop-filter + soft keyboard blank repaint nudge.
+                var __ndViewportSym = Symbol.for('nodyssey.duo.viewportHooked');
+                if (window.visualViewport && !window[__ndViewportSym]) {
+                  Object.defineProperty(window, __ndViewportSym, { value: true, enumerable: false, configurable: false });
+                  var __ndRepaintTimer = 0;
+                  window.visualViewport.addEventListener('resize', function() {
+                    clearTimeout(__ndRepaintTimer);
+                    __ndRepaintTimer = setTimeout(function() {
+                      var el = document.documentElement;
+                      if (!el) return;
+                      el.style.willChange = 'transform';
+                      requestAnimationFrame(function(){ requestAnimationFrame(function(){ el.style.removeProperty('will-change'); }); });
+                    }, 150);
+                  });
                 }
                 var __ndB64ToBytes = function(b64) {
                   var bin = atob(b64 || '');
@@ -429,12 +468,12 @@ class UserscriptJsBridge(
                 };
                 var GM_registerMenuCommand = function(title, fn, accessKey) {
                   var cid = __ndNative.gmRegisterMenuCommand(__ndSecret, __ndScriptId, String(title || ''), accessKey ? String(accessKey) : null);
-                  if (cid && typeof fn === 'function') __ndReg.menus[cid] = fn;
+                  if (cid && typeof fn === 'function') __ndMenus[cid] = fn;
                   return cid;
                 };
                 var GM_unregisterMenuCommand = function(cid) {
                   if (!cid) return;
-                  delete __ndReg.menus[cid];
+                  delete __ndMenus[cid];
                   __ndNative.gmUnregisterMenuCommand(__ndSecret, __ndScriptId, String(cid));
                 };
                 var GM_openInTab = function(url, opts) {
@@ -467,7 +506,7 @@ class UserscriptJsBridge(
                 };
                 var GM_xmlhttpRequest = function(details) {
                   if (!details || !details.url) return { abort: function(){} };
-                  var rid = 'xhr-' + (++__ndReg.seq) + '-' + Date.now();
+                  var rid = 'xhr-' + (++__ndSeq) + '-' + Date.now();
                   var aborted = false;
                   var rt = String(details.responseType || '').toLowerCase();
                   var finish = function(p) {
@@ -498,7 +537,7 @@ class UserscriptJsBridge(
                     else if (p.event === 'abort' && typeof details.onabort === 'function') details.onabort(resObj);
                     else if (p.event === 'error' && typeof details.onerror === 'function') details.onerror(resObj);
                   };
-                  __ndReg.xhrs[rid] = finish;
+                  __ndXhrs[rid] = finish;
                   var sendSpec = function(spec) {
                     if (aborted) return;
                     spec.url = String(details.url);
@@ -511,7 +550,7 @@ class UserscriptJsBridge(
                     spec.responseType = rt;
                     var ok = __ndNative.gmXhrStart(__ndSecret, __ndScriptId, rid, JSON.stringify(spec));
                     if (!ok) {
-                      delete __ndReg.xhrs[rid];
+                      delete __ndXhrs[rid];
                       if (typeof details.onerror === 'function') details.onerror({ status: 0, statusText: '', responseText: '', response: null, finalUrl: details.url, readyState: 4, error: 'Bridge rejected request' });
                     }
                   };
@@ -530,14 +569,14 @@ class UserscriptJsBridge(
                     Promise.all(tasks).then(function(parts) {
                       sendSpec({ dataType: 'formdata', formParts: parts });
                     }).catch(function(err) {
-                      delete __ndReg.xhrs[rid];
+                      delete __ndXhrs[rid];
                       if (typeof details.onerror === 'function') details.onerror({ status: 0, error: String(err) });
                     });
                   } else if (typeof Blob !== 'undefined' && d instanceof Blob) {
                     __ndBlobToB64(d).then(function(b64) {
                       sendSpec({ dataType: 'base64', data: b64, contentType: d.type || 'application/octet-stream' });
                     }).catch(function(err) {
-                      delete __ndReg.xhrs[rid];
+                      delete __ndXhrs[rid];
                       if (typeof details.onerror === 'function') details.onerror({ status: 0, error: String(err) });
                     });
                   } else if (d instanceof ArrayBuffer || ArrayBuffer.isView(d)) {
@@ -551,7 +590,7 @@ class UserscriptJsBridge(
                   return {
                     abort: function() {
                       aborted = true;
-                      delete __ndReg.xhrs[rid];
+                      delete __ndXhrs[rid];
                       __ndNative.gmXhrAbort(__ndSecret, __ndScriptId, rid);
                     }
                   };
@@ -592,6 +631,8 @@ class UserscriptJsBridge(
         private const val MAX_BLOB_DOWNLOAD_BYTES = 20 * 1024 * 1024
 
         private fun newSecret(): String = UUID.randomUUID().toString().replace("-", "")
+
+        private fun newDispatchName(): String = "__ndD_${newSecret()}"
 
         private fun jsString(value: String): String =
             JSONObject

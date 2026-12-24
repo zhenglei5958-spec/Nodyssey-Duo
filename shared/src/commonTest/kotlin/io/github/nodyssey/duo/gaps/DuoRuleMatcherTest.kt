@@ -7,7 +7,6 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class DuoRuleMatcherTest {
-
     @Test
     fun `literal rules split on ascii and fullwidth commas and match case-insensitively`() {
         val compiled = DuoRuleMatcher.compile(

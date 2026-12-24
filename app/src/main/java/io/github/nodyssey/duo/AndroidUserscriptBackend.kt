@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -131,6 +133,9 @@ class AndroidUserscriptBackend(
     thirdPartyHttpClient: OkHttpClient,
     private val appScope: CoroutineScope,
 ) : UserscriptBackend {
+    private val isDebuggable: Boolean =
+        (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+
     val store: UserscriptStore =
         UserscriptStore(
             rootDir = File(context.noBackupFilesDir, "userscripts"),
@@ -338,8 +343,12 @@ class AndroidUserscriptBackend(
                         level: String,
                         message: String,
                     ) {
-                        if (level == "error") Log.e(TAG, "[$scriptName] $message")
-                        else Log.d(TAG, "[$scriptName] $message")
+                        val safe = UserscriptLogRedactor.redact(message)
+                        when {
+                            level == "error" && isDebuggable -> Log.e(TAG, "[$scriptName] $safe")
+                            level == "error" -> Log.e(TAG, "[$scriptName] script error")
+                            isDebuggable -> Log.d(TAG, "[$scriptName] $safe")
+                        }
                     }
                 }
             }
@@ -374,7 +383,7 @@ class AndroidUserscriptBackend(
                     null -> Unit
                 }
                 jsDialog = null
-                httpBridge.cancelAll()
+                httpBridge.cancelSession(jsBridge.sessionId)
                 store.flushAll()
                 routeHolder[0]?.release()
                 routeHolder[0] = null
@@ -508,6 +517,7 @@ class AndroidUserscriptBackend(
                             )
                         }
                     }
+
                     WebViewNetworkState.Unavailable -> {
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
@@ -521,6 +531,7 @@ class AndroidUserscriptBackend(
                             )
                         }
                     }
+
                     WebViewNetworkState.Ready -> Unit
                 }
 
@@ -591,10 +602,18 @@ class AndroidUserscriptBackend(
                                             pendingFileRequest?.callback?.onReceiveValue(null)
                                             pendingFileRequest = req
                                             val mimeTypes = normalizeChooserMimeTypes(req.acceptTypes)
-                                            if (req.allowMultiple) {
-                                                multiFilePicker.launch(mimeTypes)
-                                            } else {
-                                                singleFilePicker.launch(mimeTypes)
+                                            try {
+                                                if (req.allowMultiple) {
+                                                    multiFilePicker.launch(mimeTypes)
+                                                } else {
+                                                    singleFilePicker.launch(mimeTypes)
+                                                }
+                                            } catch (e: Exception) {
+                                                req.callback.onReceiveValue(null)
+                                                pendingFileRequest = null
+                                                if (isDebuggable) {
+                                                    Log.w(TAG, "File chooser unavailable: ${e.message}")
+                                                }
                                             }
                                         },
                                         onCreatePopup = { msg ->
@@ -607,7 +626,14 @@ class AndroidUserscriptBackend(
                                         },
                                         onJsDialog = { req -> jsDialog = req },
                                         onConsoleLog = { lvl, msg ->
-                                            if (lvl == "ERROR") Log.e(TAG, "[console] $msg")
+                                            if (isDebuggable) {
+                                                val safe = UserscriptLogRedactor.redact(msg)
+                                                if (lvl == "ERROR") {
+                                                    Log.e(TAG, "[console] $safe")
+                                                } else {
+                                                    Log.d(TAG, "[console] $safe")
+                                                }
+                                            }
                                         },
                                     )
                                 setDownloadListener { url, _, _, _, _ ->
@@ -654,8 +680,7 @@ class AndroidUserscriptBackend(
                                 ListItem(
                                     headlineContent = { Text(cmd.title) },
                                     supportingContent = { Text(cmd.scriptName) },
-                                    modifier =
-                                    Modifier.clickable {
+                                    modifier = Modifier.clickable {
                                         showMenuSheet = false
                                         jsBridge.invokeMenuCommand(cmd.id)
                                     },
@@ -667,8 +692,7 @@ class AndroidUserscriptBackend(
                     ListItem(
                         headlineContent = { Text(stringResource(Res.string.duo_engine_open_manager)) },
                         leadingContent = { Icon(Icons.Default.Settings, contentDescription = null) },
-                        modifier =
-                        Modifier.clickable {
+                        modifier = Modifier.clickable {
                             showMenuSheet = false
                             onOpenManager()
                         },
@@ -716,7 +740,7 @@ class AndroidUserscriptBackend(
             properties = DialogProperties(usePlatformDefaultWidth = false),
         ) {
             Surface(modifier = Modifier.fillMaxSize()) {
-                Column(modifier = Modifier.fillMaxSize().imePadding()) {
+                Column(modifier = Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -827,6 +851,7 @@ class AndroidUserscriptBackend(
                     },
                 )
             }
+
             is UserscriptJsDialogRequest.Confirm -> {
                 AlertDialog(
                     onDismissRequest = {
@@ -857,6 +882,7 @@ class AndroidUserscriptBackend(
                     },
                 )
             }
+
             is UserscriptJsDialogRequest.Prompt -> {
                 var value by remember(request) { mutableStateOf(request.defaultValue) }
                 AlertDialog(
@@ -949,10 +975,15 @@ class AndroidUserscriptBackend(
                 val uri =
                     resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                         ?: error("MediaStore insert returned null")
-                resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("Unable to open output stream")
-                values.clear()
-                values.put(MediaStore.Downloads.IS_PENDING, 0)
-                resolver.update(uri, values, null, null)
+                try {
+                    resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("Unable to open output stream")
+                    values.clear()
+                    values.put(MediaStore.Downloads.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                } catch (e: Exception) {
+                    runCatching { resolver.delete(uri, null, null) }
+                    throw e
+                }
                 filename
             } else {
                 // Uses existing FileProvider cacheDir/share/ grant (share_paths.xml).
@@ -996,4 +1027,21 @@ class AndroidUserscriptBackend(
     companion object {
         private const val TAG = "UserscriptEngine"
     }
+}
+
+/** Strips sensitive query params and credential headers before any debug log emission. */
+internal object UserscriptLogRedactor {
+    private val QUERY_SECRET_REGEX =
+        Regex(
+            """(?i)([?&](?:api[_-]?key|token|access[_-]?token|secret|password|key)=)([^&\s]+)""",
+        )
+    private val HEADER_SECRET_REGEX =
+        Regex(
+            """(?i)\b(authorization|cookie|set-cookie|x-api-key)\s*[:=]\s*([^\r\n,;]+)""",
+        )
+
+    fun redact(message: String): String =
+        message
+            .replace(QUERY_SECRET_REGEX, "$1[REDACTED]")
+            .replace(HEADER_SECRET_REGEX, "$1: [REDACTED]")
 }

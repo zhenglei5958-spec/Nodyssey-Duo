@@ -35,7 +35,6 @@ private class RecordingBlockListSync : DuoBlockListSync {
 }
 
 class DuoRelationAndGapsStoreTest {
-
     @Test
     fun `relation store handles mutual exclusion case sensitivity search and server sync`() = runTest {
         var now = 1_766_534_400_000L
@@ -148,5 +147,50 @@ class DuoRelationAndGapsStoreTest {
         val fresh = DuoGapsStore(keyValueStore = kv, persistDebounceMillis = 0L)
         fresh.flush()
         assertEquals("false", kv.read(DuoGapsStore.KEY_LOW_LEVEL_HIDE))
+    }
+
+    @Test
+    fun `load before flush preserves dirty in-memory edits and persists them`() = runTest {
+        val kv = InMemoryDuoKeyValueStore()
+        val seed = DuoGapsStore(
+            keyValueStore = kv,
+            clock = AppClock { 1_766_534_400_000L },
+            persistDebounceMillis = 0L,
+        )
+        seed.load()
+        seed.addOrUpdateRule("old", DuoKeywordRuleType.BLOCK, DuoKeywordAction.FOLD)
+        seed.setLowLevelHideEnabled(true)
+        seed.addOrUpdateFriend("OldFriend", remark = "v1")
+        seed.flush()
+
+        val active = DuoGapsStore(
+            keyValueStore = kv,
+            clock = AppClock { 1_766_534_401_000L },
+            persistDebounceMillis = 60_000L,
+        )
+        active.load()
+        active.addOrUpdateRule("fresh", DuoKeywordRuleType.HIGHLIGHT)
+        active.setLowLevelHideEnabled(false)
+        active.addOrUpdateFriend("FreshFriend", remark = "v2")
+
+        // Simulate rapid screen navigation calling load() (and even forceReload=true) before debounce fires.
+        active.load()
+        active.load(forceReload = true)
+
+        assertTrue(active.keywordRules.value.any { it.pattern == "fresh" })
+        assertFalse(active.lowLevelHideEnabled.value)
+        assertNotNull(active.relationStore.friendEntryFor("FreshFriend"))
+
+        active.flush()
+
+        val reloaded = DuoGapsStore(
+            keyValueStore = kv,
+            clock = AppClock { 1_766_534_402_000L },
+            persistDebounceMillis = 0L,
+        )
+        reloaded.load()
+        assertTrue(reloaded.keywordRules.value.any { it.pattern == "fresh" })
+        assertFalse(reloaded.lowLevelHideEnabled.value)
+        assertNotNull(reloaded.relationStore.friendEntryFor("FreshFriend"))
     }
 }

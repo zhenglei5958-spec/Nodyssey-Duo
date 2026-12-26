@@ -253,6 +253,7 @@ class AndroidUserscriptBackend(
             runCatching {
                 store.clearStorage(scriptId)
                 activeBridge?.notifyStorageCleared(scriptId)
+                Unit
             }
         }
 

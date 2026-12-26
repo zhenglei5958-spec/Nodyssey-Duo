@@ -3,6 +3,7 @@ package io.github.nodyssey.notifications
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import androidx.core.content.edit
 import io.github.nodyssey.R
 import io.github.nodyssey.data.NotificationTab
 
@@ -68,7 +69,7 @@ object NotificationChannels {
         )
         RETIRED_CHANNELS.forEach(manager::deleteNotificationChannel)
         manager.cancel(RETIRED_MESSAGES_ID)
-        prefs.edit().putString(KEY_STAMP, stamp).apply()
+        prefs.edit { putString(KEY_STAMP, stamp) }
     }
 
     private fun channel(

@@ -54,7 +54,7 @@ internal class AppWebViewProxy(scope: CoroutineScope, settings: ProxySettings) {
                         return@collect
                     }
                     val applied = runCatchingExceptCancellation {
-                        if (isSupported) {
+                        if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
                             val controller = ProxyController.getInstance()
                             if (config.enabled) {
                                 val rule = if (config.username.isBlank()) {

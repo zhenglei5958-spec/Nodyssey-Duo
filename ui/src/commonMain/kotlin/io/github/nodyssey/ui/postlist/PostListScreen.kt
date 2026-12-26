@@ -278,7 +278,7 @@ fun PostListRoute(
     duoGapsStore: DuoGapsStore? = null,
     duoMyRank: Int? = null,
     duoHotFeedRepository: DuoHotFeedRepository? = null,
-    onOpenHotPost: (Long) -> Unit = {},
+    onOpenHotPost: (PostSummary) -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     PostListScreen(
@@ -371,7 +371,7 @@ fun PostListScreen(
     duoGapsStore: DuoGapsStore? = null,
     duoMyRank: Int? = null,
     duoHotFeedRepository: DuoHotFeedRepository? = null,
-    onOpenHotPost: (Long) -> Unit = {},
+    onOpenHotPost: (PostSummary) -> Unit = {},
 ) {
     LaunchedEffect(duoGapsStore) { duoGapsStore?.load() }
     val useDualDrawers = duoHotFeedRepository != null
@@ -879,8 +879,12 @@ fun PostListScreen(
                     )
                     if (useDualDrawers) {
                         val currentBoardTitle =
-                            currentState.boards.firstOrNull { it.slug == currentState.categorySlug }?.title
-                                ?: stringResource(Res.string.duo_drawer_front_page)
+                            if (currentState.categorySlug == null) {
+                                stringResource(Res.string.duo_drawer_front_page)
+                            } else {
+                                currentState.boards.firstOrNull { it.slug == currentState.categorySlug }?.title
+                                    ?: stringResource(Res.string.duo_drawer_front_page)
+                            }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1190,6 +1194,20 @@ private fun BoardFeed(
 
         else -> {
             val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
+            val duoHideActive = duoLowLevelEnabled || duoRelations != null || (duoKeywordEnabled && !duoCompiledRules.isEmpty)
+            val isHiddenSummary: (PostSummary) -> Boolean =
+                remember(duoHideActive, duoMyRank, duoRelations, duoKeywordEnabled, duoCompiledRules, duoLowLevelEnabled) {
+                    { summary ->
+                        duoHideActive && isDuoPostHiddenFast(
+                            summary = summary,
+                            myRank = duoMyRank,
+                            relations = duoRelations,
+                            keywordEnabled = duoKeywordEnabled,
+                            compiledRules = duoCompiledRules,
+                            lowLevelEnabled = duoLowLevelEnabled,
+                        )
+                    }
+                }
             // The rows carry their author's face, and one HTML page hands over fifty
             // addresses at once — but not fifty pictures. Without this the reader
             // scrolls onto a row and then waits for it; see [PrefetchAvatars].
@@ -1200,7 +1218,10 @@ private fun BoardFeed(
                 listState = listState,
                 itemCount = posts.itemCount,
                 size = if (compact) CompactCardAvatarSize else CardAvatarSize,
-                urlAt = { index -> posts.peek(index)?.summary?.avatarUrl },
+                urlAt = { index ->
+                    val summary = posts.peek(index)?.summary
+                    if (summary == null || isHiddenSummary(summary)) null else summary.avatarUrl
+                },
             )
             val pressHaptics = rememberPlatformHaptics()
             AdaptivePullToRefreshBox(
@@ -1242,7 +1263,13 @@ private fun BoardFeed(
                         // A pinned row is one line and an ordinary one a card: kept apart so the
                         // list reuses each for its own kind and times their prefetch separately.
                         // Placeholders get Paging's own type.
-                        contentType = posts.itemContentType { if (it.summary.isPinned) "pinned" else "post" },
+                        contentType = posts.itemContentType { post ->
+                            when {
+                                isHiddenSummary(post.summary) -> "hidden"
+                                post.summary.isPinned -> "pinned"
+                                else -> "post"
+                            }
+                        },
                     ) { index ->
                         // Null is a counted row outside the loaded window, not a missing
                         // one. Skipping it would collapse the space it is holding and
@@ -1889,6 +1916,29 @@ private data class DuoRowEval(
     val foldKeywordLabels: List<String> = emptyList(),
 )
 
+private fun isDuoPostHiddenFast(
+    summary: PostSummary,
+    myRank: Int?,
+    relations: DuoRelationSnapshot?,
+    keywordEnabled: Boolean,
+    compiledRules: CompiledDuoRules,
+    lowLevelEnabled: Boolean,
+): Boolean {
+    if (DuoRuleMatcher.shouldHideByRank(enabled = lowLevelEnabled, needRank = summary.lockLevel, myRank = myRank)) {
+        return true
+    }
+    val settings = relations?.settings
+    val blacklistEntry = if (settings?.blacklistEnabled == true) relations.blacklist[summary.authorName] else null
+    if (blacklistEntry?.mode == DuoBlacklistMode.OFFICIAL) return true
+    if (!keywordEnabled || compiledRules.isEmpty) return false
+    val isFriend = settings?.friendsEnabled == true && relations.friends.containsKey(summary.authorName)
+    return compiledRules.shouldHide(
+        text = summary.title,
+        scope = DuoRuleScope.POST_LIST_TITLE,
+        isFriend = isFriend,
+    )
+}
+
 private fun evaluateDuoPostRow(
     summary: PostSummary,
     myRank: Int?,
@@ -2003,7 +2053,7 @@ internal fun PostRow(
     val foldByBlacklist = duoEval.blacklistEntry?.mode == DuoBlacklistMode.FOLD
     val foldByKeyword = duoEval.keywordMatch.isFolded
     val isFoldable = foldByBlacklist || foldByKeyword
-    val content: @Composable () -> Unit = {
+    if (!isFoldable) {
         PostRowBody(
             post = post,
             onClick = onClick,
@@ -2014,9 +2064,6 @@ internal fun PostRow(
             duoRelations = duoRelations,
             duoEval = duoEval,
         )
-    }
-    if (!isFoldable) {
-        content()
         return
     }
     var duoExpanded by rememberSaveable(summary.postId) { mutableStateOf(false) }
@@ -2026,30 +2073,53 @@ internal fun PostRow(
         transitionSpec = {
             val fadeSpec = if (eink) snap<Float>() else spring<Float>(dampingRatio = 0.92f, stiffness = 560f)
             val sizeSpec = if (eink) snap<IntSize>() else spring<IntSize>(dampingRatio = 0.92f, stiffness = 560f)
-            (fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec)).using(SizeTransform(clip = false) { _, _ -> sizeSpec })
+            (fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec)).using(SizeTransform(clip = true) { _, _ -> sizeSpec })
         },
         label = "duo-row-fold",
+        modifier = modifier,
     ) { collapsed ->
+        val blacklistEntry = duoEval.blacklistEntry
         if (collapsed) {
-            val blacklistEntry = duoEval.blacklistEntry
             if (foldByBlacklist && blacklistEntry != null) {
                 DuoBlacklistFoldBar(
                     username = summary.authorName,
                     remark = blacklistEntry.remark,
                     expanded = false,
                     onToggle = { duoExpanded = true },
-                    modifier = modifier,
                 )
             } else {
                 DuoKeywordFoldBar(
                     matchedPatterns = duoEval.foldKeywordLabels,
                     expanded = false,
                     onToggle = { duoExpanded = true },
-                    modifier = modifier,
                 )
             }
         } else {
-            content()
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (foldByBlacklist && blacklistEntry != null) {
+                    DuoBlacklistFoldBar(
+                        username = summary.authorName,
+                        remark = blacklistEntry.remark,
+                        expanded = true,
+                        onToggle = { duoExpanded = false },
+                    )
+                } else {
+                    DuoKeywordFoldBar(
+                        matchedPatterns = duoEval.foldKeywordLabels,
+                        expanded = true,
+                        onToggle = { duoExpanded = false },
+                    )
+                }
+                PostRowBody(
+                    post = post,
+                    onClick = onClick,
+                    showAwardBadge = showAwardBadge,
+                    sharedWithThread = sharedWithThread,
+                    duoGapsStore = duoGapsStore,
+                    duoRelations = duoRelations,
+                    duoEval = duoEval,
+                )
+            }
         }
     }
 }

@@ -22,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,7 +48,7 @@ import io.github.nodyssey.ui.resources.duo_nav_score_failed
 import io.github.nodyssey.ui.resources.duo_nav_score_loading
 import io.github.nodyssey.ui.resources.duo_nav_user_relations_title
 import io.github.plaza.core.AppClock
-import io.github.plaza.designsys.theme.LocalEinkMode
+import io.github.plaza.designsys.theme.isLiquidMotionReduced
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
@@ -100,7 +101,7 @@ fun DuoUserSpacePanel(
     modifier: Modifier = Modifier,
 ) {
     if (username.isBlank()) return
-    val eink = LocalEinkMode.current
+    val eink = isLiquidMotionReduced()
     val scope = rememberCoroutineScope()
     val stableFallback = remember(
         fallbackMetrics.joinedDateRaw,
@@ -111,26 +112,29 @@ fun DuoUserSpacePanel(
         fallbackMetrics.posts,
         fallbackMetrics.comments,
     ) { fallbackMetrics }
+    val latestFallback by rememberUpdatedState(stableFallback)
     var assessment by remember(uid) {
         mutableStateOf<DuoAccountAssessment?>(null)
     }
     var scoreLoading by remember(uid) { mutableStateOf(scoreFetcher != null) }
     var scoreFailed by remember(uid) { mutableStateOf(false) }
 
-    LaunchedEffect(uid, scoreFetcher, stableFallback) {
-        val now = AppClock.System.nowMillis()
+    LaunchedEffect(uid, scoreFetcher) {
         if (scoreFetcher != null) {
             scoreLoading = true
             scoreFailed = false
             val fetched = scoreFetcher(uid)
-            val resolved = fetched ?: stableFallback
-            if (fetched == null && stableFallback.stars == null) {
+            val resolved = fetched ?: latestFallback
+            if (fetched == null && resolved.stars == null) {
                 scoreFailed = true
             }
-            assessment = DuoAccountScorer.evaluate(resolved, now)
+            assessment = DuoAccountScorer.evaluate(resolved, AppClock.System.nowMillis())
             scoreLoading = false
-        } else {
-            assessment = DuoAccountScorer.evaluate(stableFallback, now)
+        }
+    }
+    LaunchedEffect(uid, scoreFetcher == null, stableFallback) {
+        if (scoreFetcher == null) {
+            assessment = DuoAccountScorer.evaluate(stableFallback, AppClock.System.nowMillis())
         }
     }
 
@@ -148,7 +152,7 @@ fun DuoUserSpacePanel(
             transitionSpec = {
                 val fadeSpec = if (eink) snap<Float>() else spring<Float>(dampingRatio = 0.92f, stiffness = 560f)
                 val sizeSpec = if (eink) snap<IntSize>() else spring<IntSize>(dampingRatio = 0.92f, stiffness = 560f)
-                (fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec)).using(SizeTransform(clip = false) { _, _ -> sizeSpec })
+                (fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec)).using(SizeTransform(clip = true) { _, _ -> sizeSpec })
             },
             label = "duo-user-score",
         ) { (loading, evaluated, failed) ->
@@ -179,60 +183,68 @@ fun DuoUserSpacePanel(
 
         if (!isSelf && gapsStore != null) {
             val relations by gapsStore.relations.collectAsStateWithLifecycle()
-            val isFriend = relations.friends.containsKey(username)
-            val isBlacklisted = relations.blacklist.containsKey(username)
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = stringResource(Res.string.duo_nav_user_relations_title),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    FilterChip(
-                        selected = isFriend,
-                        onClick = {
-                            scope.launch {
-                                if (isFriend) {
-                                    gapsStore.removeFriend(username)
-                                } else {
-                                    gapsStore.addOrUpdateFriend(username = username, remark = "")
-                                }
-                            }
-                        },
-                        label = {
-                            Text(
-                                stringResource(
-                                    if (isFriend) Res.string.duo_nav_friend_remove else Res.string.duo_nav_friend_add,
-                                ),
-                            )
-                        },
+            val showFriend = relations.settings.showFriendButton
+            val showBlock = relations.settings.showBlockButton
+            if (showFriend || showBlock) {
+                val isFriend = relations.friends.containsKey(username)
+                val isBlacklisted = relations.blacklist.containsKey(username)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = stringResource(Res.string.duo_nav_user_relations_title),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    FilterChip(
-                        selected = isBlacklisted,
-                        onClick = {
-                            scope.launch {
-                                if (isBlacklisted) {
-                                    gapsStore.removeBlacklist(username)
-                                } else {
-                                    gapsStore.addOrUpdateBlacklist(
-                                        username = username,
-                                        remark = "",
-                                        userId = uid.toString(),
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (showFriend) {
+                            FilterChip(
+                                selected = isFriend,
+                                onClick = {
+                                    scope.launch {
+                                        if (isFriend) {
+                                            gapsStore.removeFriend(username)
+                                        } else {
+                                            gapsStore.addOrUpdateFriend(username = username, remark = "")
+                                        }
+                                    }
+                                },
+                                label = {
+                                    Text(
+                                        stringResource(
+                                            if (isFriend) Res.string.duo_nav_friend_remove else Res.string.duo_nav_friend_add,
+                                        ),
                                     )
-                                }
-                            }
-                        },
-                        label = {
-                            Text(
-                                stringResource(
-                                    if (isBlacklisted) Res.string.duo_nav_blacklist_remove else Res.string.duo_nav_blacklist_add,
-                                ),
+                                },
                             )
-                        },
-                    )
+                        }
+                        if (showBlock) {
+                            FilterChip(
+                                selected = isBlacklisted,
+                                onClick = {
+                                    scope.launch {
+                                        if (isBlacklisted) {
+                                            gapsStore.removeBlacklist(username)
+                                        } else {
+                                            gapsStore.addOrUpdateBlacklist(
+                                                username = username,
+                                                remark = "",
+                                                userId = uid.toString(),
+                                            )
+                                        }
+                                    }
+                                },
+                                label = {
+                                    Text(
+                                        stringResource(
+                                            if (isBlacklisted) Res.string.duo_nav_blacklist_remove else Res.string.duo_nav_blacklist_add,
+                                        ),
+                                    )
+                                },
+                            )
+                        }
+                    }
                 }
             }
         }

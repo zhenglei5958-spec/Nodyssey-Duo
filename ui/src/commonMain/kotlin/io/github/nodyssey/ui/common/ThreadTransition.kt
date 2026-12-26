@@ -13,9 +13,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,24 +55,47 @@ internal val LocalThreadBackGestureInProgress = compositionLocalOf { false }
 
 /** NavDisplay has no shared-key lookup; defer this lookup until its slide offset is measured. */
 internal class ThreadTransitionMatches {
-    private val titles = mutableStateListOf<SharedTransitionScope.SharedContentState>()
-    private val cards = mutableStateListOf<SharedTransitionScope.SharedContentState>()
+    private val titlesByKey = HashMap<Any, MutableList<SharedTransitionScope.SharedContentState>>()
+    private val cardsByKey = HashMap<Any, MutableList<SharedTransitionScope.SharedContentState>>()
+    private val keyGenerations = HashMap<Any, MutableIntState>()
     private val cardBounds = HashMap<String, Rect>()
 
+    private fun bumpKey(key: Any) {
+        keyGenerations[key]?.let { it.intValue++ }
+    }
+
+    private fun observeKey(key: Any) {
+        keyGenerations.getOrPut(key) { mutableIntStateOf(0) }.intValue
+    }
+
     fun add(state: SharedTransitionScope.SharedContentState) {
-        titles.add(state)
+        titlesByKey.getOrPut(state.key) { mutableListOf() }.add(state)
+        bumpKey(state.key)
     }
 
     fun remove(state: SharedTransitionScope.SharedContentState) {
-        titles.remove(state)
+        val bucket = titlesByKey[state.key] ?: return
+        if (bucket.remove(state)) {
+            if (bucket.isEmpty()) {
+                titlesByKey.remove(state.key)
+            }
+            bumpKey(state.key)
+        }
     }
 
     fun addCard(state: SharedTransitionScope.SharedContentState) {
-        cards.add(state)
+        cardsByKey.getOrPut(state.key) { mutableListOf() }.add(state)
+        bumpKey(state.key)
     }
 
     fun removeCard(state: SharedTransitionScope.SharedContentState) {
-        cards.remove(state)
+        val bucket = cardsByKey[state.key] ?: return
+        if (bucket.remove(state)) {
+            if (bucket.isEmpty()) {
+                cardsByKey.remove(state.key)
+            }
+            bumpKey(state.key)
+        }
     }
 
     fun updateCardBounds(postId: Long, origin: String, rect: Rect) {
@@ -88,14 +112,23 @@ internal class ThreadTransitionMatches {
     fun cardBounds(postId: Long, origin: String): Rect? =
         cardBounds[threadPartKey(ThreadPart.CARD, postId, origin)]
 
-    fun hasMatch(postId: Long, origin: String): Boolean =
-        titles.any { it.key == threadPartKey(ThreadPart.TITLE, postId, origin) && it.isMatchFound }
+    fun hasMatch(postId: Long, origin: String): Boolean {
+        val key = threadPartKey(ThreadPart.TITLE, postId, origin)
+        observeKey(key)
+        return titlesByKey[key]?.any { it.isMatchFound } == true
+    }
 
-    fun hasCardMatch(postId: Long, origin: String): Boolean =
-        cards.any { it.key == threadPartKey(ThreadPart.CARD, postId, origin) && it.isMatchFound }
+    fun hasCardMatch(postId: Long, origin: String): Boolean {
+        val key = threadPartKey(ThreadPart.CARD, postId, origin)
+        observeKey(key)
+        return cardsByKey[key]?.any { it.isMatchFound } == true
+    }
 
-    fun hasBothEnds(postId: Long, origin: String): Boolean =
-        titles.count { it.key == threadPartKey(ThreadPart.TITLE, postId, origin) } >= 2
+    fun hasBothEnds(postId: Long, origin: String): Boolean {
+        val key = threadPartKey(ThreadPart.TITLE, postId, origin)
+        observeKey(key)
+        return (titlesByKey[key]?.size ?: 0) >= 2
+    }
 }
 
 /**

@@ -22,7 +22,9 @@ import java.net.SocketTimeoutException
 import java.nio.charset.Charset
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -124,6 +126,14 @@ class UserscriptGmHttpBridge(
             .followSslRedirects(false)
             .build()
 
+    private val defaultTimeoutClient: OkHttpClient =
+        client
+            .newBuilder()
+            .callTimeout(GmXhrRequestSpec.DEFAULT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .connectTimeout(15_000L, TimeUnit.MILLISECONDS)
+            .readTimeout(GmXhrRequestSpec.DEFAULT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .build()
+
     private val jsonCodec =
         Json {
             ignoreUnknownKeys = true
@@ -133,8 +143,16 @@ class UserscriptGmHttpBridge(
     private val activeCalls = ConcurrentHashMap<String, ActiveRequest>()
     private val workerSeq = AtomicInteger(1)
     private val executor =
-        Executors.newFixedThreadPool(MAX_CONCURRENT_REQUESTS) { runnable ->
+        ThreadPoolExecutor(
+            MAX_CONCURRENT_REQUESTS,
+            MAX_CONCURRENT_REQUESTS,
+            30L,
+            TimeUnit.SECONDS,
+            LinkedBlockingQueue(),
+        ) { runnable ->
             Thread(runnable, "gm-xhr-${workerSeq.getAndIncrement()}").apply { isDaemon = true }
+        }.apply {
+            allowCoreThreadTimeOut(true)
         }
 
     private class ActiveRequest(
@@ -162,13 +180,18 @@ class UserscriptGmHttpBridge(
                 }
         val active = ActiveRequest(sessionId)
         activeCalls[requestId] = active
-        executor.execute {
-            try {
-                val result = executeBlocking(spec, meta, pageHost, active, onEvent)
-                onEvent(result)
-            } finally {
-                activeCalls.remove(requestId, active)
+        try {
+            executor.execute {
+                try {
+                    val result = executeBlocking(spec, meta, pageHost, active, onEvent)
+                    onEvent(result)
+                } finally {
+                    activeCalls.remove(requestId, active)
+                }
             }
+        } catch (_: RejectedExecutionException) {
+            activeCalls.remove(requestId, active)
+            return false
         }
         return true
     }
@@ -198,6 +221,11 @@ class UserscriptGmHttpBridge(
         }
     }
 
+    fun shutdown() {
+        cancelAll()
+        executor.shutdownNow()
+    }
+
     internal fun executeBlocking(
         spec: GmXhrRequestSpec,
         meta: UserscriptMeta,
@@ -224,12 +252,16 @@ class UserscriptGmHttpBridge(
 
         val timeoutMs = spec.timeoutMs.coerceIn(MIN_TIMEOUT_MS, MAX_TIMEOUT_MS)
         val requestClient =
-            client
-                .newBuilder()
-                .callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
-                .connectTimeout(minOf(timeoutMs, 15_000L), TimeUnit.MILLISECONDS)
-                .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
-                .build()
+            if (timeoutMs == GmXhrRequestSpec.DEFAULT_TIMEOUT_MS) {
+                defaultTimeoutClient
+            } else {
+                client
+                    .newBuilder()
+                    .callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                    .connectTimeout(minOf(timeoutMs, 15_000L), TimeUnit.MILLISECONDS)
+                    .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                    .build()
+            }
 
         var currentUrl = initialUrl
         var currentMethod = spec.method.trim().uppercase().ifEmpty { "GET" }
@@ -365,7 +397,8 @@ class UserscriptGmHttpBridge(
                 error = "Response exceeded $maxBytes bytes",
             )
         }
-        val out = ByteArrayOutputStream()
+        val initialCapacity = if (expectedLength in 1..262_144) expectedLength.toInt() else 4_096
+        val out = ByteArrayOutputStream(initialCapacity)
         val buffer = ByteArray(READ_BUFFER_BYTES)
         var loaded = 0L
         var lastProgressEmit = 0L
@@ -531,7 +564,8 @@ class UserscriptGmHttpBridge(
         private const val PROGRESS_THROTTLE_MS = 150L
         private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
         private val FORBIDDEN_HEADERS = setOf("host", "content-length", "transfer-encoding", "connection")
-        private val CROSS_ORIGIN_SENSITIVE_HEADERS = setOf("cookie", "authorization", "x-api-key", "proxy-authorization")
+        private val CROSS_ORIGIN_SENSITIVE_HEADERS =
+            setOf("cookie", "authorization", "x-api-key", "proxy-authorization", "origin", "referer")
         private val CHARSET_REGEX = Regex("""charset\s*=\s*([^\s;]+)""", RegexOption.IGNORE_CASE)
     }
 }

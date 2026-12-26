@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.LocalContentColor
@@ -38,7 +37,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
@@ -55,17 +53,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import com.kyant.shapes.RoundedCornerStyle
+import com.kyant.shapes.RoundedRectangle
 import io.github.plaza.designsys.theme.LiquidMotion
 import io.github.plaza.designsys.theme.LocalPlazaDarkTheme
 import io.github.plaza.designsys.theme.LocalPlazaLayers
+import io.github.plaza.designsys.theme.floatShadow
 import io.github.plaza.designsys.theme.isLiquidMotionReduced
 import io.github.plaza.designsys.theme.liquidGlassHairline
 import io.github.plaza.designsys.theme.liquidPressScale
 import kotlinx.coroutines.launch
 import kotlin.math.min
 
-private val PopupCornerShape = RoundedCornerShape(22.dp)
-private val PopupItemShape = RoundedCornerShape(14.dp)
+private val PopupCornerShape = RoundedRectangle(22.dp, RoundedCornerStyle.Continuous)
+private val PopupItemShape = RoundedRectangle(14.dp, RoundedCornerStyle.Continuous)
 
 // Derived from MIT `bilalgursen/liquid-glass` `MORPH` / `GOOEY` popup timings:
 // closing runs ~1.7x faster than opening (`omega_close = 1.7 * omega_open => stiffness * 2.89`).
@@ -185,17 +186,17 @@ fun LiquidGlassPopupMenu(
                 if (reducedMotion) {
                     1f
                 } else if (darkTheme) {
-                    0.94f
+                    0.95f
                 } else {
-                    0.96f
+                    0.97f
                 }
             val bottomAlpha =
                 if (reducedMotion) {
                     1f
                 } else if (darkTheme) {
-                    0.90f
-                } else {
                     0.92f
+                } else {
+                    0.94f
                 }
             Brush.verticalGradient(
                 listOf(
@@ -222,12 +223,9 @@ fun LiquidGlassPopupMenu(
                     scaleY = lerp(0.76f, 1f, pY)
                     alpha = pY.coerceIn(0f, 1f)
                 }
-                .shadow(
-                    elevation = if (reducedMotion) 0.dp else 18.dp,
+                .floatShadow(
                     shape = PopupCornerShape,
-                    clip = false,
-                    ambientColor = Color.Black.copy(alpha = if (darkTheme) 0.45f else 0.16f),
-                    spotColor = Color.Black.copy(alpha = if (darkTheme) 0.55f else 0.22f),
+                    enabled = !reducedMotion && layers.shadows,
                 )
                 .clip(PopupCornerShape)
                 .background(surfaceBrush, PopupCornerShape)

@@ -6,6 +6,9 @@ import io.github.nodyssey.userscript.UserscriptMetadataParser
 import io.github.nodyssey.userscript.UserscriptUpdateResult
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.CookieJar
 import okhttp3.OkHttpClient
@@ -128,13 +131,14 @@ class UserscriptInstaller(
             }
         }
 
-    private fun installParsed(
+    private suspend fun installParsed(
         source: String,
         sourceUrl: String?,
         targetScriptId: String? = null,
     ): InstalledUserscript {
         require(source.isNotBlank()) { "Script source is empty" }
-        require(source.toByteArray(Charsets.UTF_8).size <= MAX_SCRIPT_BYTES) {
+        val sourceBytes = source.toByteArray(Charsets.UTF_8)
+        require(sourceBytes.size <= MAX_SCRIPT_BYTES) {
             "Script exceeds maximum allowed size ($MAX_SCRIPT_BYTES bytes)"
         }
         val meta =
@@ -143,11 +147,31 @@ class UserscriptInstaller(
         val id = targetScriptId ?: UserscriptMetadataParser.stableId(meta)
         val existing = store.getScript(id)
 
-        val cachedRequires = LinkedHashMap<String, String>()
         for (reqUrl in meta.require) {
             require(UserscriptMatchMatcher.isHttpsUrl(reqUrl)) { "Unsupported @require URL: $reqUrl" }
-            val content = fetchText(reqUrl, MAX_REQUIRE_BYTES)
-            cachedRequires[reqUrl] = store.saveRequire(content)
+        }
+        val distinctRequires = meta.require.distinct()
+        val hashByUrl =
+            when (distinctRequires.size) {
+                0 -> emptyMap()
+                1 -> {
+                    val reqUrl = distinctRequires[0]
+                    mapOf(reqUrl to store.saveRequire(fetchText(reqUrl, MAX_REQUIRE_BYTES)))
+                }
+                else ->
+                    coroutineScope {
+                        distinctRequires
+                            .map { reqUrl ->
+                                async(ioDispatcher) {
+                                    reqUrl to store.saveRequire(fetchText(reqUrl, MAX_REQUIRE_BYTES))
+                                }
+                            }.awaitAll()
+                            .toMap()
+                    }
+            }
+        val cachedRequires = LinkedHashMap<String, String>(meta.require.size)
+        for (reqUrl in meta.require) {
+            hashByUrl[reqUrl]?.let { cachedRequires[reqUrl] = it }
         }
 
         val now = clockMillis()
@@ -157,7 +181,7 @@ class UserscriptInstaller(
                 meta = meta,
                 enabled = existing?.enabled ?: true,
                 sourceUrl = sourceUrl ?: existing?.sourceUrl,
-                sha256 = UserscriptStore.sha256Hex(source.toByteArray(Charsets.UTF_8)),
+                sha256 = UserscriptStore.sha256Hex(sourceBytes),
                 cachedRequires = cachedRequires,
                 installedAtMillis = existing?.installedAtMillis ?: now,
                 updatedAtMillis = now,

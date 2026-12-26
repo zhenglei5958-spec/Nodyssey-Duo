@@ -72,7 +72,9 @@ object TimeFormat {
         zone: TimeZone = TimeZone.currentSystemDefault(),
     ): Long? {
         val value = raw?.trim().orEmpty()
-        if (value.isEmpty()) return null
+        if (value.length < 10) return null
+        val first = value[0]
+        if (first !in '0'..'9' && first != '+' && first != '-') return null
         value.toLongOrNull()?.let { number ->
             // Ten digits is seconds, thirteen is milliseconds; anything shorter is an id, not a time.
             return when {
@@ -81,11 +83,18 @@ object TimeFormat {
                 else -> null
             }
         }
-        runCatching { Instant.parse(value) }.getOrNull()?.let { return it.toEpochMilliseconds() }
+        // Dispatch by trailing zone syntax before invoking parsers so zone-less local timestamps
+        // (`2026-07-26 09:56:03`) never throw 150+ DateTimeFormatException stack traces per feed load.
+        val last = value[value.lastIndex]
+        val hasZoneDesignator =
+            last == 'Z' ||
+                last == 'z' ||
+                (value.indexOf('T') > 0 && ('+' in value.substring(10) || '-' in value.substring(11)))
+        if (hasZoneDesignator) {
+            runCatching { Instant.parse(value) }.getOrNull()?.let { return it.toEpochMilliseconds() }
+        }
         // `2026-07-26 09:56:03` and `2026-07-26T09:56:03` — neither carries a zone, so assume local.
-        val normalized = value.replace(' ', 'T')
-        // `runCatching` rather than a named exception: a malformed civil date is an
-        // `IllegalArgumentException` subtype here, and which subtype is not this file's business.
+        val normalized = if (' ' in value) value.replace(' ', 'T') else value
         return runCatching { LocalDateTime.parse(normalized).toInstant(zone).toEpochMilliseconds() }.getOrNull()
     }
 

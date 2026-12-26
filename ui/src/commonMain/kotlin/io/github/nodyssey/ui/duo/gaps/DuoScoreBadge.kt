@@ -21,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -115,14 +116,15 @@ fun DuoScoreBadge(
         stringResource(Res.string.duo_gap_score_badge_value, score, bandLabel)
     } ?: stringResource(Res.string.duo_gap_score_badge_insufficient)
 
+    val bandBrush = remember(band) {
+        Brush.linearGradient(
+            listOf(Color(band.startColorHex), Color(band.endColorHex)),
+        )
+    }
     val backgroundModifier = if (eink) {
         Modifier.background(MaterialTheme.colorScheme.secondaryContainer)
     } else {
-        Modifier.background(
-            Brush.linearGradient(
-                listOf(Color(band.startColorHex), Color(band.endColorHex)),
-            ),
-        )
+        Modifier.background(bandBrush)
     }
     val contentColor = if (eink) MaterialTheme.colorScheme.onSecondaryContainer else Color.White
 
@@ -178,14 +180,15 @@ fun DuoLevelBadge(
         stringResource(Res.string.duo_gap_level_unknown)
     }
     val darkInk = level == 2 || level == 3 || level == 5
+    val levelBrush = remember(palette) {
+        Brush.linearGradient(
+            listOf(Color(palette.startColorHex), Color(palette.endColorHex)),
+        )
+    }
     val bgModifier = if (eink) {
         Modifier.background(MaterialTheme.colorScheme.secondaryContainer)
     } else {
-        Modifier.background(
-            Brush.linearGradient(
-                listOf(Color(palette.startColorHex), Color(palette.endColorHex)),
-            ),
-        )
+        Modifier.background(levelBrush)
     }
     val contentColor = when {
         eink -> MaterialTheme.colorScheme.onSecondaryContainer
@@ -236,14 +239,15 @@ fun DuoScoreDetailSheet(
                 color = if (eink) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent,
                 modifier = Modifier.fillMaxWidth(),
             ) {
+                val headerBrush = remember(band) {
+                    Brush.linearGradient(
+                        listOf(Color(band.startColorHex), Color(band.endColorHex)),
+                    )
+                }
                 val bg = if (eink) {
                     Modifier
                 } else {
-                    Modifier.background(
-                        Brush.linearGradient(
-                            listOf(Color(band.startColorHex), Color(band.endColorHex)),
-                        ),
-                    )
+                    Modifier.background(headerBrush)
                 }
                 val fg = if (eink) MaterialTheme.colorScheme.onSurface else Color.White
                 Column(

@@ -29,8 +29,6 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
@@ -67,6 +65,7 @@ internal const val BACK_BG_SCRIM_ALPHA_WITH_BLUR = 0.24f
 internal const val BACK_BG_SCRIM_ALPHA_FALLBACK = 0.28f
 
 private const val MAX_CORNER_HALF_DP_STEP = 68
+private const val MAX_BACK_BLUR_CACHE_DP = 16
 
 internal data class PredictiveBackLayerStyle(
     val scale: Float = 1f,
@@ -85,6 +84,11 @@ internal data class PredictiveBackLayerStyle(
             alpha == 1f &&
             blurDp == 0 &&
             scrimAlpha == 0f
+
+    companion object {
+        val Identity = PredictiveBackLayerStyle()
+        val Hidden = PredictiveBackLayerStyle(alpha = 0f)
+    }
 }
 
 internal data class PredictiveBackSharedFlight(
@@ -104,7 +108,7 @@ internal fun foregroundCardStyle(
     committingCard: Boolean = false,
 ): PredictiveBackLayerStyle {
     val p = progress.coerceIn(0f, 1f)
-    if (p <= 0f && !committingCard) return PredictiveBackLayerStyle()
+    if (p <= 0f && !committingCard) return PredictiveBackLayerStyle.Identity
     val exitT = if (committingCard) {
         ((p - releaseProgress) / (1f - releaseProgress).coerceAtLeast(0.01f)).coerceIn(0f, 1f)
     } else {
@@ -171,7 +175,7 @@ internal fun backgroundSceneStyle(
     blurSupported: Boolean,
 ): PredictiveBackLayerStyle {
     val p = progress.coerceIn(0f, 1f)
-    if (p <= 0f) return PredictiveBackLayerStyle()
+    if (p <= 0f) return PredictiveBackLayerStyle.Identity
     return PredictiveBackLayerStyle(
         blurDp = if (blurSupported) (BACK_CARD_MAX_BLUR_DP * p).roundToInt().coerceAtLeast(0) else 0,
         scrimAlpha = (if (blurSupported) BACK_BG_SCRIM_ALPHA_WITH_BLUR else BACK_BG_SCRIM_ALPHA_FALLBACK) * p,
@@ -255,8 +259,8 @@ internal class PredictiveBackCardState {
     private var sceneSizePx: IntSize = IntSize.Zero
 
     private val cornerShapes = HashMap<Int, RoundedCornerShape>()
-    private var cachedBlurPx: Int = -1
-    private var cachedBlurEffect: BlurEffect? = null
+    private var cachedBlurDensity: Float = -1f
+    private val cachedBlurEffects = arrayOfNulls<BlurEffect>(MAX_BACK_BLUR_CACHE_DP + 1)
 
     val isTransitionActive: Boolean
         get() = phase != BackCardPhase.IDLE
@@ -289,25 +293,36 @@ internal class PredictiveBackCardState {
         if (!enabled) return
         val inProgress = backStateRef?.transitionState as? NavigationEventTransitionState.InProgress
         val sceneState = sceneStateRef
-        if (trackedForegroundKey == null && inProgress != null && sceneState != null && sceneState.currentScene !is OverlayScene<*>) {
+        if (inProgress != null) {
+            lastObservedDragProgress = inProgress.latestEvent.progress.coerceIn(0f, 1f)
+            lastObservedEdgeSign = edgeSignFor(inProgress.latestEvent.swipeEdge, isRtl)
+        }
+        if (trackedForegroundKey == null && sceneState != null && sceneState.currentScene !is OverlayScene<*>) {
             val prevScene = sceneState.previousScenes.lastOrNull()
             if (prevScene != null) {
                 trackedForegroundKey = sceneState.currentScene.key
                 trackedForegroundToken = activeSceneTokens[sceneState.currentScene.key]
                 trackedBackgroundKey = prevScene.key
                 trackedBackgroundHasWebPage = prevScene.containsWebPage()
-                lastObservedDragProgress = inProgress.latestEvent.progress.coerceIn(0f, 1f)
-                lastObservedEdgeSign = edgeSignFor(inProgress.latestEvent.swipeEdge, isRtl)
             }
-        } else if (inProgress != null) {
-            lastObservedDragProgress = inProgress.latestEvent.progress.coerceIn(0f, 1f)
-            lastObservedEdgeSign = edgeSignFor(inProgress.latestEvent.swipeEdge, isRtl)
         }
         if (trackedForegroundKey != null) {
             val localRect = targetCardRectInRoot?.let(::toVisibleLocalRect)
             pendingTargetCardRect = localRect
             pendingCommitShared = localRect != null
         }
+    }
+
+    fun isCommittedHidden(
+        sceneKey: Any,
+        compositionToken: Any?,
+    ): Boolean {
+        if (!enabled) return false
+        val hiddenKey = hiddenCommittedKey ?: return false
+        val hiddenToken = hiddenCommittedToken ?: return false
+        return hiddenKey == sceneKey &&
+            (compositionToken == null || compositionToken === hiddenToken) &&
+            sceneStateRef?.currentScene?.key != sceneKey
     }
 
     private fun toVisibleLocalRect(rectInRoot: Rect): Rect? {
@@ -328,18 +343,11 @@ internal class PredictiveBackCardState {
         compositionToken: Any? = null,
         blurSupported: Boolean = backGestureBlurSupported,
     ): PredictiveBackLayerStyle {
-        if (!enabled) return PredictiveBackLayerStyle()
-        val sceneState = sceneStateRef
-        val hiddenKey = hiddenCommittedKey
-        val hiddenToken = hiddenCommittedToken
-        if (
-            hiddenKey == sceneKey &&
-            hiddenToken != null &&
-            (compositionToken == null || compositionToken === hiddenToken) &&
-            sceneState?.currentScene?.key != sceneKey
-        ) {
-            return PredictiveBackLayerStyle(alpha = 0f)
+        if (!enabled) return PredictiveBackLayerStyle.Identity
+        if (isCommittedHidden(sceneKey, compositionToken)) {
+            return PredictiveBackLayerStyle.Hidden
         }
+        val sceneState = sceneStateRef
         val inProgress = backStateRef?.transitionState as? NavigationEventTransitionState.InProgress
         if (inProgress != null && sceneState != null && sceneState.currentScene !is OverlayScene<*>) {
             val prevScene = sceneState.previousScenes.lastOrNull()
@@ -351,12 +359,12 @@ internal class PredictiveBackCardState {
                 return when (sceneKey) {
                     currKey -> foregroundCardStyle(progress = p, edgeSign = sign)
                     prevScene.key -> backgroundSceneStyle(progress = p, blurSupported = bgBlur)
-                    else -> PredictiveBackLayerStyle()
+                    else -> PredictiveBackLayerStyle.Identity
                 }
             }
         }
         val currentPhase = phase
-        if (currentPhase == BackCardPhase.IDLE) return PredictiveBackLayerStyle()
+        if (currentPhase == BackCardPhase.IDLE) return PredictiveBackLayerStyle.Identity
         val fgKey = trackedForegroundKey
         val bgKey = trackedBackgroundKey
         val bgBlur = blurSupported && !trackedBackgroundHasWebPage
@@ -364,18 +372,18 @@ internal class PredictiveBackCardState {
             BackCardPhase.DRAGGING -> when (sceneKey) {
                 fgKey -> foregroundCardStyle(lastObservedDragProgress, lastObservedEdgeSign)
                 bgKey -> backgroundSceneStyle(lastObservedDragProgress, bgBlur)
-                else -> PredictiveBackLayerStyle()
+                else -> PredictiveBackLayerStyle.Identity
             }
 
             BackCardPhase.CANCELLING -> when (sceneKey) {
                 fgKey -> foregroundCardStyle(settleForeground.value, releaseEdgeSign)
                 bgKey -> backgroundSceneStyle(settleBackground.value, bgBlur)
-                else -> PredictiveBackLayerStyle()
+                else -> PredictiveBackLayerStyle.Identity
             }
 
             BackCardPhase.COMMITTING_SHARED -> when (sceneKey) {
                 bgKey -> backgroundSceneStyle(settleBackground.value, bgBlur)
-                else -> PredictiveBackLayerStyle()
+                else -> PredictiveBackLayerStyle.Identity
             }
 
             BackCardPhase.COMMITTING_CARD -> when (sceneKey) {
@@ -388,10 +396,10 @@ internal class PredictiveBackCardState {
 
                 bgKey -> backgroundSceneStyle(settleBackground.value, bgBlur)
 
-                else -> PredictiveBackLayerStyle()
+                else -> PredictiveBackLayerStyle.Identity
             }
 
-            BackCardPhase.IDLE -> PredictiveBackLayerStyle()
+            BackCardPhase.IDLE -> PredictiveBackLayerStyle.Identity
         }
     }
 
@@ -425,14 +433,15 @@ internal class PredictiveBackCardState {
         )
 
     fun blurEffectFor(blurDp: Int, density: Float): BlurEffect? {
-        if (blurDp <= 0) return null
-        val px = (blurDp * density).roundToInt()
-        if (px < 1) return null
-        if (px != cachedBlurPx) {
-            cachedBlurPx = px
-            cachedBlurEffect = BlurEffect(px.toFloat(), px.toFloat(), TileMode.Clamp)
+        val clamped = blurDp.coerceIn(0, MAX_BACK_BLUR_CACHE_DP)
+        val px = (clamped * density).roundToInt()
+        if (clamped <= 0 || px < 1) return null
+        if (cachedBlurDensity != density) {
+            cachedBlurDensity = density
+            cachedBlurEffects.fill(null)
         }
-        return cachedBlurEffect
+        return cachedBlurEffects[clamped]
+            ?: BlurEffect(px.toFloat(), px.toFloat(), TileMode.Clamp).also { cachedBlurEffects[clamped] = it }
     }
 
     private fun resetToIdle(pinCommittedHidden: Boolean = false) {
@@ -605,14 +614,11 @@ private data class PredictiveBackScene<T : Any>(
             backCard.registerSceneToken(key, compositionToken)
             onDispose { backCard.onSceneDisposed(key, compositionToken) }
         }
+        val isHiddenAfterCommit = backCard.isCommittedHidden(key, compositionToken)
+        if (isHiddenAfterCommit) return@content
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .onGloballyPositioned { coords ->
-                    if (coords.isAttached) {
-                        backCard.updateSceneBounds(coords.positionInRoot(), coords.size)
-                    }
-                }
                 .predictiveBackSceneLayer(key, backCard, compositionToken),
         ) {
             Box(

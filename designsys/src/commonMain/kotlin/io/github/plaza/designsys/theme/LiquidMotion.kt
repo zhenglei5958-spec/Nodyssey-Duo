@@ -71,9 +71,12 @@ object LiquidMotion {
     /** Faster (~1.6x pace) side-drawer close spring so dismissals clear immediately. */
     val DrawerCloseSpring: SpringSpec<Float> = spring(dampingRatio = 0.96f, stiffness = 880f)
 
+    private val SharedSnapSpec: SnapSpec<Any?> = snap()
+
     /** Returns [spec] normally, or [snap] when [eink] / reduced motion is active. */
+    @Suppress("UNCHECKED_CAST")
     fun <T> specOrSnap(spec: SpringSpec<T>, eink: Boolean = false): FiniteAnimationSpec<T> =
-        if (eink) snap() else spec
+        if (eink) SharedSnapSpec as FiniteAnimationSpec<T> else spec
 
     fun <T> pressSpec(eink: Boolean = false): FiniteAnimationSpec<T> =
         typedSpringOrSnap(PressSpring, eink)
@@ -129,14 +132,15 @@ object LiquidMotion {
         return if (result.isFinite()) result else 0f
     }
 
+    @Suppress("UNCHECKED_CAST")
     private fun <T> typedSpringOrSnap(
         base: SpringSpec<Float>,
         eink: Boolean,
     ): FiniteAnimationSpec<T> =
         if (eink) {
-            snap()
+            SharedSnapSpec as FiniteAnimationSpec<T>
         } else {
-            spring(dampingRatio = base.dampingRatio, stiffness = base.stiffness)
+            base as FiniteAnimationSpec<T>
         }
 }
 

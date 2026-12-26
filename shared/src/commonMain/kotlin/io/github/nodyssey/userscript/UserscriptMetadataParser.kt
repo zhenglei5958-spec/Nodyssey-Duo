@@ -7,6 +7,7 @@ object UserscriptMetadataParser {
     private const val HEADER_OPEN = "// ==UserScript=="
     private const val HEADER_CLOSE = "// ==/UserScript=="
     private val DIRECTIVE_REGEX = Regex("""^//\s*@([A-Za-z0-9:_-]+)\s+(.+?)\s*$""")
+    private val SLUG_NON_ALNUM_REGEX = Regex("[^a-z0-9]+")
     private val VERSION_TOKEN_REGEX = Regex("""[0-9]+|[A-Za-z]+""")
 
     /**
@@ -35,7 +36,9 @@ object UserscriptMetadataParser {
                 "require" -> require += value
                 "grant" -> if (value != "none") grant += value
                 "connect" -> connect += value
-                else -> singleValues.putIfAbsent(key, value)
+                else -> if (!singleValues.containsKey(key)) {
+                    singleValues[key] = value
+                }
             }
         }
 
@@ -64,7 +67,7 @@ object UserscriptMetadataParser {
     /** Generates a stable script ID derived from `@namespace` + `@name`. */
     fun stableId(meta: UserscriptMeta): String {
         val raw = "${meta.namespace.trim()}|${meta.name.trim()}".lowercase()
-        val slug = raw.replace(Regex("[^a-z0-9]+"), "-").trim('-').take(40).ifEmpty { "script" }
+        val slug = raw.replace(SLUG_NON_ALNUM_REGEX, "-").trim('-').take(40).ifEmpty { "script" }
         val hash = fnv1a64Hex(raw)
         return "$slug-${hash.take(12)}"
     }
@@ -107,12 +110,19 @@ object UserscriptMetadataParser {
     }
 
     private fun extractHeaderLines(source: String): List<String>? {
-        val lines = source.lineSequence().iterator()
+        val firstOpen = source.indexOf(HEADER_OPEN)
+        if (firstOpen < 0) return null
+        val firstClose = source.indexOf(HEADER_CLOSE, startIndex = firstOpen + HEADER_OPEN.length)
+        if (firstClose < 0) return null
+
+        val sliceStart = source.lastIndexOf('\n', startIndex = firstOpen).let { if (it < 0) 0 else it + 1 }
         var inside = false
         val collected = mutableListOf<String>()
-        while (lines.hasNext()) {
-            val line = lines.next().trimEnd('\r').removePrefix("\uFEFF")
-            val trimmed = line.trim()
+        var cursor = sliceStart
+        while (cursor <= source.length) {
+            val nl = source.indexOf('\n', startIndex = cursor)
+            val lineEnd = if (nl < 0) source.length else nl
+            val trimmed = source.substring(cursor, lineEnd).trimEnd('\r').removePrefix("\uFEFF").trim()
             if (!inside) {
                 if (trimmed == HEADER_OPEN) {
                     inside = true
@@ -122,6 +132,8 @@ object UserscriptMetadataParser {
                 collected += trimmed
                 if (trimmed == HEADER_CLOSE) return collected
             }
+            if (nl < 0) break
+            cursor = nl + 1
         }
         return null
     }

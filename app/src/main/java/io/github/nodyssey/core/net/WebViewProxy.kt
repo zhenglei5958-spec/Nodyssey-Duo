@@ -25,24 +25,36 @@ import androidx.webkit.ProxyConfig as WebKitProxyConfig
 
 /** The override is process-wide, so its owner survives Activity recreation and site switches. */
 internal class AppWebViewProxy(scope: CoroutineScope, settings: ProxySettings) {
-    private val mutableState = MutableStateFlow(WebViewNetworkState.Applying)
+    private val mutableState = MutableStateFlow(WebViewNetworkState.Ready)
     val state = mutableState.asStateFlow()
 
     init {
         scope.launch(Dispatchers.Main.immediate) {
             var tunnel: WebViewProxyTunnel? = null
-            val supported = runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE) }.getOrDefault(false)
+            var overrideApplied = false
+            var supported: Boolean? = null
             try {
                 settings.config.distinctUntilChanged().collect { config ->
+                    if (!config.enabled && !overrideApplied) {
+                        tunnel?.close()
+                        tunnel = null
+                        mutableState.value = WebViewNetworkState.Ready
+                        return@collect
+                    }
+                    val isSupported =
+                        supported
+                            ?: runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE) }
+                                .getOrDefault(false)
+                                .also { supported = it }
                     mutableState.value = WebViewNetworkState.Applying
                     tunnel?.close()
                     tunnel = null
-                    if (config.enabled && (!config.isUsable || !supported)) {
+                    if (config.enabled && (!config.isUsable || !isSupported)) {
                         mutableState.value = WebViewNetworkState.Unavailable
                         return@collect
                     }
                     val applied = runCatchingExceptCancellation {
-                        if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+                        if (isSupported) {
                             val controller = ProxyController.getInstance()
                             if (config.enabled) {
                                 val rule = if (config.username.isBlank()) {
@@ -56,8 +68,10 @@ internal class AppWebViewProxy(scope: CoroutineScope, settings: ProxySettings) {
                                 }
                                 val proxy = WebKitProxyConfig.Builder().addProxyRule(rule).build()
                                 awaitProxyChange { executor, done -> controller.setProxyOverride(proxy, executor, done) }
+                                overrideApplied = true
                             } else {
                                 awaitProxyChange { executor, done -> controller.clearProxyOverride(executor, done) }
+                                overrideApplied = false
                             }
                         }
                     }.isSuccess

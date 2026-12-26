@@ -24,8 +24,10 @@ internal object BundledEch {
         Platform.resetForTests(BundledEchPlatform(Platform.get()))
     }
 
+    private val conscryptProvider by lazy { Conscrypt.newProvider() }
+
     fun socketFactory(trustManager: X509TrustManager): SSLSocketFactory =
-        SSLContext.getInstance("TLS", Conscrypt.newProvider()).apply {
+        SSLContext.getInstance("TLS", conscryptProvider).apply {
             init(null, arrayOf(EchTrustManager(trustManager)), null)
         }.socketFactory
 }

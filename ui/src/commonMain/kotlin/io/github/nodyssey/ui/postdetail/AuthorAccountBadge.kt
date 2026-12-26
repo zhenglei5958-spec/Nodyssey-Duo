@@ -59,14 +59,12 @@ internal fun AuthorAccountBadge(level: Int?, days: Int?) {
     val style = LocalAccountBadgeStyle.current
         ?: if (LocalPlazaLayers.current.frostedGlass) AccountBadgeStyle.NATURAL else AccountBadgeStyle.VIVID
     val scheme = MaterialTheme.colorScheme
-    val parts = buildList {
-        if (level != null) add("Lv $level")
-        if (days != null) add(stringResource(Res.string.post_author_age_days, days))
-    }
-    // Start hidden even for cached facts, so entering the viewport and finishing a lookup use the
-    // same reveal. Keeping this state remembered avoids replaying it on ordinary recompositions.
-    val visible = remember { MutableTransitionState(false) }
-    visible.targetState = parts.isNotEmpty()
+    val daysLabel = days?.let { stringResource(Res.string.post_author_age_days, it) }
+    val hasFacts = level != null || daysLabel != null
+    // Render already-cached facts immediately at rest so fast 120Hz scrolling does not launch
+    // an 18-frame fade/scale coroutine per entering floor; asynchronous lookups still reveal smoothly.
+    val visible = remember { MutableTransitionState(hasFacts) }
+    visible.targetState = hasFacts
     val palette = when {
         level == null || level < 0 -> null
         level <= 1 -> AccountBadgePalette.Red
@@ -87,38 +85,52 @@ internal fun AuthorAccountBadge(level: Int?, days: Int?) {
             val rankColor = palette?.let {
                 if (darkTheme) it.darkContent else lerp(scheme.onSurface, it.hue, 0.45f)
             } ?: scheme.onSurfaceVariant
-            BadgeChip(
-                text = buildAnnotatedString {
+            val naturalText = remember(level, daysLabel, rankColor, scheme.onSurfaceVariant) {
+                buildAnnotatedString {
                     if (level != null) {
                         withStyle(SpanStyle(color = rankColor, fontWeight = FontWeight.Medium)) {
-                            append(parts.first())
+                            append("Lv $level")
                         }
                     }
-                    if (level != null && days != null) {
+                    if (level != null && daysLabel != null) {
                         withStyle(SpanStyle(color = scheme.onSurfaceVariant.copy(alpha = 0.6f))) {
                             append(" · ")
                         }
                     }
-                    if (days != null) {
+                    if (daysLabel != null) {
                         withStyle(SpanStyle(color = scheme.onSurfaceVariant, fontWeight = FontWeight.Normal)) {
-                            append(parts.last())
+                            append(daysLabel)
                         }
                     }
-                },
-                tone = BadgeTone.Neutral,
-                containerBrush = palette?.let {
+                }
+            }
+            val naturalBrush = remember(palette, scheme.surfaceContainerLow, darkTheme) {
+                palette?.let {
                     Brush.linearGradient(
                         listOf(
                             lerp(scheme.surfaceContainerLow, it.hue, if (darkTheme) 0.12f else 0.08f),
                             lerp(scheme.surfaceContainerLow, it.hue, if (darkTheme) 0.06f else 0.03f),
                         ),
                     )
-                } ?: Brush.linearGradient(listOf(scheme.surfaceContainerLow, scheme.surfaceContainerLow)),
+                } ?: Brush.linearGradient(listOf(scheme.surfaceContainerLow, scheme.surfaceContainerLow))
+            }
+            BadgeChip(
+                text = naturalText,
+                tone = BadgeTone.Neutral,
+                containerBrush = naturalBrush,
                 contentColor = scheme.onSurfaceVariant,
             )
         } else {
+            val vividText = remember(level, daysLabel) {
+                when {
+                    level != null && daysLabel != null -> "Lv $level | $daysLabel"
+                    level != null -> "Lv $level"
+                    daysLabel != null -> daysLabel
+                    else -> ""
+                }
+            }
             BadgeChip(
-                text = parts.joinToString(" | "),
+                text = vividText,
                 tone = BadgeTone.Neutral,
                 containerBrush = if (darkTheme) palette?.darkBrush else palette?.brush,
                 contentColor = (if (darkTheme) palette?.darkContent else palette?.content) ?: Color.Unspecified,

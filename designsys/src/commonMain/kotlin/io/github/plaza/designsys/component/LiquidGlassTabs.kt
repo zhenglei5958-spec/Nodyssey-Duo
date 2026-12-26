@@ -23,6 +23,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -41,11 +42,13 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
@@ -57,6 +60,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.IntSize
@@ -72,6 +76,7 @@ import com.kyant.backdrop.RuntimeShader
 import com.kyant.backdrop.asComposeShader
 import com.kyant.backdrop.backdrops.emptyBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberCanvasBackdrop
 import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
@@ -82,6 +87,7 @@ import com.kyant.backdrop.isRuntimeShaderSupported
 import com.kyant.backdrop.shadow.InnerShadow
 import io.github.plaza.designsys.theme.FloatingCapsuleShape
 import io.github.plaza.designsys.theme.GlassSurfaceStyle
+import io.github.plaza.designsys.theme.LiquidMotion
 import io.github.plaza.designsys.theme.LocalEinkMode
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.backdropGlass
@@ -117,10 +123,12 @@ val LocalLiquidGlassTabAccentColor = staticCompositionLocalOf { Color.Unspecifie
 
 /**
  * Kyant `backdrop` 2.0 liquid-glass bottom tab bar:
- * 1. An outer refracting capsule (`blur(8.dp)` + `lens(24.dp, 24.dp)` + punched-out `Shadow`) that
- *    shifts subtly with drag inertia and carries an interactive radial press highlight.
- * 2. A hidden accent-tinted capture layer (`tabsBackdrop`) that mirrors the tabs so the floating
- *    indicator droplet can sample and refract both the page behind the bar and the tab icons inside.
+ * 1. An outer frosted capsule (`blur(20.dp)` + `lens(24.dp, 24.dp)` + punched-out `Shadow`) that
+ *    occludes sharp page text underneath, shifts subtly with drag inertia, and carries an
+ *    interactive radial press highlight.
+ * 2. A hidden frosted-platter + accent-tinted capture layer (`tabsBackdrop`) that renders the bar's
+ *    own blurred frosted surface under the magnified tab icons so the floating droplet refracts the
+ *    capsule surface and tabs (like FlClash's dock lens) without punching through to raw page text.
  * 3. A draggable liquid-glass lens indicator that rests as a clean neutral pill and swells into a
  *    magnifying refractive droplet with chromatic edge dispersion and velocity squash/stretch while
  *    dragging or animating between tabs.
@@ -147,13 +155,17 @@ fun LiquidGlassBottomTabs(
         contentAlignment = Alignment.CenterStart,
     ) {
         val density = LocalDensity.current
+        val haptic = LocalHapticFeedback.current
+        val currentHaptic by rememberUpdatedState(haptic)
+        val maxTabIndex = (tabsCount - 1).coerceAtLeast(0)
+        val maxTabFloat = maxTabIndex.toFloat()
         val barPaddingPx = with(density) { BarInnerPadding.toPx() }
         val tabWidth = ((constraints.maxWidth.toFloat() - barPaddingPx * 2f) / tabsCount).coerceAtLeast(1f)
         val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
         val animationScope = rememberCoroutineScope()
 
         val offsetAnimation = remember { Animatable(0f) }
-        val panelOffset by remember(density) {
+        val panelOffset by remember(density, constraints.maxWidth, reducedMotion) {
             derivedStateOf {
                 if (reducedMotion || constraints.maxWidth <= 0) {
                     0f
@@ -166,19 +178,32 @@ fun LiquidGlassBottomTabs(
             }
         }
 
-        var currentIndex by remember { mutableIntStateOf(selectedIndex.coerceIn(0, tabsCount - 1)) }
+        var currentIndex by remember { mutableIntStateOf(selectedIndex.coerceIn(0, maxTabIndex)) }
+        var rawDragTarget by remember { mutableFloatStateOf(currentIndex.toFloat()) }
+        var hapticSlot by remember { mutableIntStateOf(currentIndex) }
         val drag = remember(animationScope, tabsCount, reducedMotion) {
             LiquidTabDragAnimation(
                 animationScope = animationScope,
-                initialValue = selectedIndex.coerceIn(0, tabsCount - 1).toFloat(),
-                valueRange = 0f..(tabsCount - 1).coerceAtLeast(1).toFloat(),
+                initialValue = selectedIndex.coerceIn(0, maxTabIndex).toFloat(),
+                valueRange = -TAB_OVERDRAG_LIMIT..(maxTabIndex.coerceAtLeast(1).toFloat() + TAB_OVERDRAG_LIMIT),
                 visibilityThreshold = 0.001f,
                 initialScale = 1f,
                 pressedScale = if (reducedMotion) 1f else 68f / 50f,
                 reducedMotion = reducedMotion,
+                onDragBegin = {
+                    rawDragTarget = targetValue.fastCoerceIn(0f, maxTabFloat)
+                    hapticSlot = rawDragTarget.fastRoundToInt().fastCoerceIn(0, maxTabIndex)
+                },
                 onTap = { selectTab(currentIndex) },
                 onDragStopped = { commit ->
-                    val targetIndex = if (commit) targetValue.fastRoundToInt().fastCoerceIn(0, tabsCount - 1) else currentIndex
+                    val targetIndex =
+                        if (commit) {
+                            targetValue.fastRoundToInt().fastCoerceIn(0, maxTabIndex)
+                        } else {
+                            currentIndex
+                        }
+                    rawDragTarget = targetIndex.toFloat()
+                    hapticSlot = targetIndex
                     if (targetIndex != currentIndex) {
                         currentIndex = targetIndex
                         selectTab(targetIndex)
@@ -189,11 +214,29 @@ fun LiquidGlassBottomTabs(
                     }
                 },
                 onDrag = { _, dragAmount, uptimeMillis ->
-                    updateValue(
-                        (targetValue + dragAmount.x / tabWidth * if (isLtr) 1f else -1f)
-                            .fastCoerceIn(0f, (tabsCount - 1).toFloat()),
-                        uptimeMillis,
-                    )
+                    rawDragTarget += dragAmount.x / tabWidth * if (isLtr) 1f else -1f
+                    val bounded =
+                        when {
+                            rawDragTarget < 0f ->
+                                if (reducedMotion) 0f else LiquidMotion.rubberBand(rawDragTarget, TAB_OVERDRAG_LIMIT)
+
+                            rawDragTarget > maxTabFloat ->
+                                if (reducedMotion) {
+                                    maxTabFloat
+                                } else {
+                                    maxTabFloat + LiquidMotion.rubberBand(rawDragTarget - maxTabFloat, TAB_OVERDRAG_LIMIT)
+                                }
+
+                            else -> rawDragTarget
+                        }
+                    val crossedSlot = bounded.fastRoundToInt().fastCoerceIn(0, maxTabIndex)
+                    if (crossedSlot != hapticSlot) {
+                        hapticSlot = crossedSlot
+                        if (!reducedMotion) {
+                            currentHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                    }
+                    updateValue(bounded, uptimeMillis)
                     animationScope.launch {
                         offsetAnimation.snapTo(offsetAnimation.value + dragAmount.x)
                     }
@@ -204,6 +247,8 @@ fun LiquidGlassBottomTabs(
         LaunchedEffect(selectedIndex) {
             if (selectedIndex in 0 until tabsCount && selectedIndex != currentIndex) {
                 currentIndex = selectedIndex
+                rawDragTarget = selectedIndex.toFloat()
+                hapticSlot = selectedIndex
                 drag.animateToValue(selectedIndex.toFloat())
             }
         }
@@ -224,6 +269,20 @@ fun LiquidGlassBottomTabs(
                 },
             )
         }
+
+        val pageColor = LocalPlazaLayers.current.page
+        val pillBacking =
+            if (darkTheme) {
+                Color(0xFF2C2C2E).copy(alpha = 0.64f)
+            } else {
+                Color.White.copy(alpha = 0.76f)
+            }
+        val dropletPlatterTint =
+            if (darkTheme) {
+                Color(0xFF26262A).copy(alpha = 0.38f)
+            } else {
+                Color.White.copy(alpha = 0.44f)
+            }
 
         // Layer 1: Outer liquid-glass capsule and interactive tabs.
         Row(
@@ -266,12 +325,6 @@ fun LiquidGlassBottomTabs(
                                     } else {
                                         (tabsCount - 1 - drag.value) * slotW
                                     }
-                            val pillBacking =
-                                if (darkTheme) {
-                                    Color(0xFF2C2C2E).copy(alpha = 0.64f)
-                                } else {
-                                    Color.White.copy(alpha = 0.76f)
-                                }
                             val radius = innerH / 2f
                             drawRoundRect(
                                 color = pillBacking,
@@ -292,14 +345,26 @@ fun LiquidGlassBottomTabs(
             content = content,
         )
 
-        // Layer 2: Hidden accent-tinted capture of the bar so the floating droplet magnifies and
-        // refracts the icons underneath it in the active theme's accent colour while keeping
-        // multi-colour decorations such as unread badges untinted. At rest the visible row already
-        // draws the selected tab in the accent colour; the pill only needs its translucent fill.
+        // Layer 2: Hidden frosted-platter + accent-tinted capture of the bar so the floating
+        // droplet magnifies and refracts the frosted capsule surface and tab icons underneath it
+        // (never punching through the frosted bar to expose raw page text below), while keeping
+        // multi-colour decorations such as unread badges untinted.
         val magnifying by remember(drag, selectedIndex) {
             derivedStateOf { drag.pressProgress > 0f || drag.value != selectedIndex.toFloat() }
         }
         val tabsBackdrop = if (hasSelection && magnifying) rememberLayerBackdrop() else null
+        val groundBackdrop =
+            if (tabsBackdrop != null) {
+                rememberCanvasBackdrop {
+                    val progress = drag.pressProgress
+                    drawRect(pageColor)
+                    drawRect(containerColor)
+                    drawRect(pillBacking, alpha = 1f - progress)
+                    drawRect(dropletPlatterTint, alpha = progress)
+                }
+            } else {
+                null
+            }
         if (tabsBackdrop != null) {
             CompositionLocalProvider(
                 LocalLiquidGlassTabScale provides {
@@ -315,6 +380,22 @@ fun LiquidGlassBottomTabs(
                         .graphicsLayer {
                             translationX = panelOffset
                         }
+                        .drawBackdrop(
+                            backdrop = backdrop,
+                            shape = { RectangleShape },
+                            effects = {
+                                vibrancy()
+                                blur(20.dp.toPx())
+                            },
+                            highlight = null,
+                            shadow = null,
+                            onDrawSurface = {
+                                val progress = drag.pressProgress
+                                drawRect(containerColor)
+                                drawRect(pillBacking, alpha = 1f - progress)
+                                drawRect(dropletPlatterTint, alpha = progress)
+                            },
+                        )
                         .then(interactiveHighlight.modifier)
                         .fillMaxWidth()
                         .fillMaxHeight()
@@ -327,7 +408,12 @@ fun LiquidGlassBottomTabs(
 
         // Layer 3: Draggable liquid-glass indicator lens.
         if (hasSelection) {
-            val dropletBackdrop = tabsBackdrop?.let { rememberCombinedBackdrop(backdrop, it) } ?: emptyBackdrop()
+            val dropletBackdrop =
+                if (groundBackdrop != null && tabsBackdrop != null) {
+                    rememberCombinedBackdrop(groundBackdrop, tabsBackdrop)
+                } else {
+                    emptyBackdrop()
+                }
             Box(
                 modifier = Modifier
                     .padding(BarInnerPadding)
@@ -385,15 +471,15 @@ fun LiquidGlassBottomTabs(
                                 } else {
                                     Color.Black.copy(alpha = 0.045f)
                                 }
-                            val liftedVeil =
+                            val liftedSheen =
                                 if (darkTheme) {
-                                    Color(0xFF1A1A1E).copy(alpha = 0.28f * progress)
+                                    Color.White.copy(alpha = 0.035f * progress)
                                 } else {
-                                    Color.White.copy(alpha = 0.34f * progress)
+                                    Color.White.copy(alpha = 0.05f * progress)
                                 }
                             drawRect(restColor, alpha = 1f - progress)
                             drawRect(accentColor.copy(alpha = 0.06f * (1f - progress)))
-                            drawRect(liftedVeil)
+                            drawRect(liftedSheen)
                         },
                     )
                     .fillMaxHeight()
@@ -404,6 +490,7 @@ fun LiquidGlassBottomTabs(
 }
 
 private val BarInnerPadding = 4.dp
+private const val TAB_OVERDRAG_LIMIT = 0.16f
 
 /**
  * Kyant `LiquidButton`-style tactile liquid-glass press feedback: subtly swells and stretches the
@@ -469,6 +556,7 @@ private class LiquidTabDragAnimation(
     val initialScale: Float,
     val pressedScale: Float,
     private val reducedMotion: Boolean,
+    val onDragBegin: LiquidTabDragAnimation.() -> Unit = {},
     val onTap: () -> Unit,
     val onDragStopped: LiquidTabDragAnimation.(commit: Boolean) -> Unit,
     val onDrag: LiquidTabDragAnimation.(size: IntSize, dragAmount: Offset, uptimeMillis: Long) -> Unit,
@@ -506,6 +594,7 @@ private class LiquidTabDragAnimation(
                 firstPointer = down.id
                 movement = Offset.Zero
                 moved = false
+                onDragBegin()
                 press()
             },
             onDragEnd = { up ->

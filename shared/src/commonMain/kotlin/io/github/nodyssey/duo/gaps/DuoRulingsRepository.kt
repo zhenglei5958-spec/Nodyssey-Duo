@@ -6,6 +6,7 @@ import io.github.nodyssey.data.sticker.encodeSegment
 import io.github.plaza.core.AppClock
 import io.github.plaza.core.net.MinIntervalGate
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -90,7 +91,7 @@ class DuoRulingsRepository(
     )
 
     private val mutex = Mutex()
-    private val cache = mutableMapOf<String, CacheEntry>()
+    private val cache = LinkedHashMap<String, CacheEntry>()
     private val inFlight = mutableMapOf<String, CompletableDeferred<DuoRulingsResult>>()
     private val gate = MinIntervalGate(minIntervalMillis = minIntervalMillis, clock = clock)
 
@@ -110,6 +111,9 @@ class DuoRulingsRepository(
                     cache[username]?.let { entry ->
                         val elapsed = clock.nowMillis() - entry.fetchedAtMillis
                         if (elapsed in 0 until cacheTtlMillis) {
+                            // Promote hit to most-recently-used tail.
+                            cache.remove(username)
+                            cache[username] = entry
                             return DuoRulingsResult.Success(
                                 username = username,
                                 records = entry.records,
@@ -145,6 +149,11 @@ class DuoRulingsRepository(
                 val result = executeLookup(username)
                 mutex.withLock {
                     if (result is DuoRulingsResult.Success) {
+                        cache.remove(username)
+                        while (cache.size >= MAX_CACHE_ENTRIES) {
+                            val eldestKey = cache.keys.firstOrNull() ?: break
+                            cache.remove(eldestKey)
+                        }
                         cache[username] = CacheEntry(
                             records = result.records,
                             fetchedAtMillis = clock.nowMillis(),
@@ -207,12 +216,24 @@ class DuoRulingsRepository(
                 message = response.message,
             )
 
-            is DuoHttpResult.Response -> parseResponse(
-                username = username,
-                statusCode = response.statusCode,
-                body = response.body,
-                json = json,
-            )
+            is DuoHttpResult.Response ->
+                if (response.statusCode == 200 && response.body.isNotEmpty()) {
+                    withContext(Dispatchers.Default) {
+                        parseResponse(
+                            username = username,
+                            statusCode = response.statusCode,
+                            body = response.body,
+                            json = json,
+                        )
+                    }
+                } else {
+                    parseResponse(
+                        username = username,
+                        statusCode = response.statusCode,
+                        body = response.body,
+                        json = json,
+                    )
+                }
         }
     }
 
@@ -221,13 +242,14 @@ class DuoRulingsRepository(
         const val DEFAULT_CACHE_TTL_MS = 300_000L
         const val DEFAULT_TIMEOUT_MS = 10_000
         const val DEFAULT_MIN_INTERVAL_MS = 200L
+        private const val MAX_CACHE_ENTRIES = 256
 
         private val SHANGHAI_ZONE = TimeZone.of("Asia/Shanghai")
         private val REASON_BLOCK_REGEX = Regex("（理由：[^）]*）")
-        private val WARNING_REGEX = Regex("扣除|禁言|降权|取消帖子权限")
-        private val RELEASE_WORD = "解除"
-        private val CATEGORY_PREFIX = "移动到"
-        private val POSITIVE_REGEX = Regex("增加|奖励|推荐|加精|精华")
+        private val WARNING_WORDS = arrayOf("扣除", "禁言", "降权", "取消帖子权限")
+        private const val RELEASE_WORD = "解除"
+        private const val CATEGORY_PREFIX = "移动到"
+        private val POSITIVE_WORDS = arrayOf("增加", "奖励", "推荐", "加精", "精华")
 
         private val DefaultJson = Json {
             ignoreUnknownKeys = true
@@ -286,10 +308,12 @@ class DuoRulingsRepository(
         ): DuoRulingRecord {
             val cleanReason = reasonRaw?.trim()?.takeIf { it.isNotEmpty() }
             var strippedEvent = eventRaw
-            if (cleanReason != null) {
+            if (cleanReason != null && '（' in strippedEvent) {
                 strippedEvent = strippedEvent.replace("（理由：$cleanReason）", "")
             }
-            strippedEvent = strippedEvent.replace(REASON_BLOCK_REGEX, "")
+            if ('（' in strippedEvent) {
+                strippedEvent = strippedEvent.replace(REASON_BLOCK_REGEX, "")
+            }
 
             val clauses = strippedEvent
                 .split('、')
@@ -318,17 +342,26 @@ class DuoRulingsRepository(
         fun classifyTone(clause: String): DuoRulingTone {
             val trimmed = clause.trim()
             return when {
-                WARNING_REGEX.containsMatchIn(trimmed) && RELEASE_WORD !in trimmed -> DuoRulingTone.WARNING
+                WARNING_WORDS.any { it in trimmed } && RELEASE_WORD !in trimmed -> DuoRulingTone.WARNING
                 trimmed.startsWith(CATEGORY_PREFIX) -> DuoRulingTone.CATEGORY
-                POSITIVE_REGEX.containsMatchIn(trimmed) -> DuoRulingTone.POSITIVE
+                POSITIVE_WORDS.any { it in trimmed } -> DuoRulingTone.POSITIVE
                 else -> DuoRulingTone.NEUTRAL
             }
         }
 
         fun dominantTone(parts: List<DuoRulingPart>): DuoRulingTone {
-            if (parts.any { it.tone == DuoRulingTone.WARNING }) return DuoRulingTone.WARNING
-            if (parts.any { it.tone == DuoRulingTone.CATEGORY }) return DuoRulingTone.CATEGORY
-            if (parts.any { it.tone == DuoRulingTone.POSITIVE }) return DuoRulingTone.POSITIVE
+            var hasCategory = false
+            var hasPositive = false
+            for (part in parts) {
+                when (part.tone) {
+                    DuoRulingTone.WARNING -> return DuoRulingTone.WARNING
+                    DuoRulingTone.CATEGORY -> hasCategory = true
+                    DuoRulingTone.POSITIVE -> hasPositive = true
+                    DuoRulingTone.NEUTRAL -> Unit
+                }
+            }
+            if (hasCategory) return DuoRulingTone.CATEGORY
+            if (hasPositive) return DuoRulingTone.POSITIVE
             return DuoRulingTone.NEUTRAL
         }
 
@@ -352,16 +385,24 @@ class DuoRulingsRepository(
                     Instant.fromEpochMilliseconds(epochMillis).toLocalDateTime(SHANGHAI_ZONE).date
                 }.getOrNull()
             }
-            runCatching {
-                Instant.parse(text).toLocalDateTime(SHANGHAI_ZONE).date
-            }.getOrNull()?.let { return it }
-
-            runCatching {
-                LocalDate.parse(text)
-            }.getOrNull()?.let { return it }
-
+            if (text.length == 10 && text[4] == '-' && text[7] == '-') {
+                runCatching { LocalDate.parse(text) }.getOrNull()?.let { return it }
+            }
+            val last = text[text.lastIndex]
+            val hasZone =
+                last == 'Z' ||
+                    last == 'z' ||
+                    (text.indexOf('T') > 0 && text.length > 11 && ('+' in text.substring(10) || '-' in text.substring(11)))
+            if (hasZone) {
+                runCatching {
+                    Instant.parse(text).toLocalDateTime(SHANGHAI_ZONE).date
+                }.getOrNull()?.let { return it }
+            }
+            if (text.length == 10) {
+                runCatching { LocalDate.parse(text) }.getOrNull()?.let { return it }
+            }
             return runCatching {
-                LocalDateTime.parse(text.replace(' ', 'T')).date
+                LocalDateTime.parse(if (' ' in text) text.replace(' ', 'T') else text).date
             }.getOrNull()
         }
     }

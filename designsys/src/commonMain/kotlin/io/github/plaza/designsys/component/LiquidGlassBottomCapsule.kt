@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,14 +25,15 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
@@ -46,16 +46,18 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastFirstOrNull
 import androidx.compose.ui.util.lerp
+import io.github.plaza.designsys.theme.FloatingCapsuleShape
 import io.github.plaza.designsys.theme.LiquidMotion
 import io.github.plaza.designsys.theme.LocalPlazaDarkTheme
 import io.github.plaza.designsys.theme.LocalPlazaLayers
+import io.github.plaza.designsys.theme.floatShadow
 import io.github.plaza.designsys.theme.isLiquidMotionReduced
 import io.github.plaza.designsys.theme.liquidGlassHairline
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private val CapsuleShape = RoundedCornerShape(50)
+private val CapsuleShape = FloatingCapsuleShape
 private val CapsuleHeight = 58.dp
 private val CapsuleInnerPadding = 4.dp
 
@@ -81,6 +83,8 @@ fun LiquidGlassBottomCapsule(
     val layers = LocalPlazaLayers.current
     val darkTheme = LocalPlazaDarkTheme.current
     val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val currentHaptic by rememberUpdatedState(haptic)
     val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
     val maxIndex = (items.size - 1).coerceAtLeast(0)
     val clampedSelection = selectedIndex.coerceIn(0, maxIndex)
@@ -149,12 +153,9 @@ fun LiquidGlassBottomCapsule(
         modifier = modifier
             .fillMaxWidth()
             .height(CapsuleHeight)
-            .shadow(
-                elevation = if (reducedMotion) 0.dp else 16.dp,
+            .floatShadow(
                 shape = CapsuleShape,
-                clip = false,
-                ambientColor = Color.Black.copy(alpha = if (darkTheme) 0.42f else 0.14f),
-                spotColor = Color.Black.copy(alpha = if (darkTheme) 0.50f else 0.20f),
+                enabled = !reducedMotion && layers.shadows,
             )
             .clip(CapsuleShape)
             .background(containerBrush, CapsuleShape)
@@ -180,6 +181,7 @@ fun LiquidGlassBottomCapsule(
                     var totalDx = 0f
                     var dragging = false
                     var lastTarget = startIndex.toFloat()
+                    var hapticSlot = startIndex
 
                     if (!reducedMotion) {
                         scope.launch { liftProgress.animateTo(1f, LiquidMotion.PressSpring) }
@@ -227,6 +229,13 @@ fun LiquidGlassBottomCapsule(
                                     else -> raw
                                 }
                             lastTarget = bounded
+                            val crossedSlot = bounded.roundToInt().coerceIn(0, maxIndex)
+                            if (crossedSlot != hapticSlot) {
+                                hapticSlot = crossedSlot
+                                if (!reducedMotion) {
+                                    currentHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            }
                             scope.launch {
                                 if (reducedMotion) {
                                     indicator.snapTo(bounded.coerceIn(0f, maxIndex.toFloat()))

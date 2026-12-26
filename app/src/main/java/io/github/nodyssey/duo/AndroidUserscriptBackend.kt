@@ -85,6 +85,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.nodyssey.core.Site
 import io.github.nodyssey.ui.duo.engine.UserscriptBrowserHost
 import io.github.nodyssey.ui.login.LocalWebViewNetworkState
@@ -120,6 +123,9 @@ import io.github.plaza.core.net.WebViewRequestRoute
 import io.github.plaza.designsys.component.PlazaBackHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -137,21 +143,51 @@ import java.util.concurrent.atomic.AtomicReference
  */
 class AndroidUserscriptBackend(
     private val context: Context,
-    baseHttpClient: OkHttpClient,
-    thirdPartyHttpClient: OkHttpClient,
+    private val baseHttpClientProvider: () -> OkHttpClient,
+    private val thirdPartyHttpClientProvider: () -> OkHttpClient,
     private val appScope: CoroutineScope,
 ) : UserscriptBackend {
+    constructor(
+        context: Context,
+        baseHttpClient: OkHttpClient,
+        thirdPartyHttpClient: OkHttpClient,
+        appScope: CoroutineScope,
+    ) : this(
+        context = context,
+        baseHttpClientProvider = { baseHttpClient },
+        thirdPartyHttpClientProvider = { thirdPartyHttpClient },
+        appScope = appScope,
+    )
+
     private val isDebuggable: Boolean =
         (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
-    val store: UserscriptStore =
+    @Volatile
+    private var storeInitialized = false
+
+    @Volatile
+    private var httpBridgeInitialized = false
+
+    val store: UserscriptStore by lazy {
+        storeInitialized = true
         UserscriptStore(
             rootDir = File(context.noBackupFilesDir, "userscripts"),
             scope = appScope,
         )
+    }
 
-    private val httpBridge = UserscriptGmHttpBridge(baseClient = baseHttpClient)
-    private val installer = UserscriptInstaller(store = store, thirdPartyClient = thirdPartyHttpClient)
+    private val httpBridge: UserscriptGmHttpBridge by lazy {
+        httpBridgeInitialized = true
+        UserscriptGmHttpBridge(baseClient = baseHttpClientProvider())
+    }
+
+    private val installer: UserscriptInstaller by lazy {
+        UserscriptInstaller(store = store, thirdPartyClient = thirdPartyHttpClientProvider())
+    }
+
+    init {
+        appScope.launch(Dispatchers.IO) { store }
+    }
 
     private val _activeMenuCommands = MutableStateFlow<List<UserscriptMenuCommand>>(emptyList())
     override val activeMenuCommands: StateFlow<List<UserscriptMenuCommand>> = _activeMenuCommands.asStateFlow()
@@ -195,13 +231,21 @@ class AndroidUserscriptBackend(
     ): UserscriptUpdateResult = installer.checkUpdate(scriptId, autoInstall)
 
     override suspend fun checkAllUpdates(autoInstall: Boolean): List<UserscriptUpdateResult> =
-        store.scripts.value.map { script ->
-            installer.checkUpdate(script.id, autoInstall)
+        coroutineScope {
+            store.scripts.value
+                .map { script ->
+                    async(Dispatchers.IO) {
+                        installer.checkUpdate(script.id, autoInstall)
+                    }
+                }.awaitAll()
         }
 
     override suspend fun clearStorage(scriptId: String): Result<Unit> =
         withContext(Dispatchers.IO) {
-            runCatching { store.clearStorage(scriptId) }
+            runCatching {
+                store.clearStorage(scriptId)
+                activeBridge?.notifyStorageCleared(scriptId)
+            }
         }
 
     override suspend fun exportBackupJson(): Result<String> =
@@ -226,12 +270,12 @@ class AndroidUserscriptBackend(
     }
 
     fun flushStorage() {
-        store.flushAll()
+        if (storeInitialized) store.flushAll()
     }
 
     fun close() {
-        httpBridge.cancelAll()
-        store.flushAll()
+        if (httpBridgeInitialized) httpBridge.shutdown()
+        if (storeInitialized) store.flushAll()
         activeBridge = null
         _activeMenuCommands.value = emptyList()
     }
@@ -270,6 +314,7 @@ class AndroidUserscriptBackend(
         modifier: Modifier,
     ) {
         val androidContext = LocalContext.current
+        val lifecycleOwner = LocalLifecycleOwner.current
         val scope = rememberCoroutineScope()
         val snackbarHostState = remember { SnackbarHostState() }
         val networkState = LocalWebViewNetworkState.current
@@ -407,6 +452,25 @@ class AndroidUserscriptBackend(
                 }
                 webViewRef = null
             }
+        }
+
+        DisposableEffect(lifecycleOwner, webViewRef) {
+            val observer =
+                LifecycleEventObserver { _, event ->
+                    when (event) {
+                        Lifecycle.Event.ON_PAUSE -> {
+                            webViewRef?.onPause()
+                            store.flushAll()
+                            runCatching { CookieManager.getInstance().flush() }
+                        }
+                        Lifecycle.Event.ON_RESUME -> {
+                            webViewRef?.onResume()
+                        }
+                        else -> Unit
+                    }
+                }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
         }
 
         PlazaBackHandler {
@@ -625,6 +689,7 @@ class AndroidUserscriptBackend(
                                                 rendererCrashed = true
                                                 errorText = if (didCrash) "Renderer crashed" else "Renderer stopped"
                                             },
+                                            ownPackageName = ctx.packageName,
                                         )
                                     webChromeClient =
                                         UserscriptWebChromeClient(
@@ -778,6 +843,7 @@ class AndroidUserscriptBackend(
     ) {
         var popupTitle by remember { mutableStateOf("") }
         var popupWebView by remember { mutableStateOf<WebView?>(null) }
+        var transportDelivered by remember(transportMessage) { mutableStateOf(false) }
         DisposableEffect(transportMessage) {
             onDispose {
                 popupWebView?.apply {
@@ -874,10 +940,18 @@ class AndroidUserscriptBackend(
                                         }
                                     }
                                 popupWebView = this
-                                val transport = transportMessage.obj as? WebView.WebViewTransport
-                                transport?.webView = this
-                                transportMessage.sendToTarget()
+                                if (!transportDelivered) {
+                                    transportDelivered = true
+                                    val transport = transportMessage.obj as? WebView.WebViewTransport
+                                    transport?.webView = this
+                                    runCatching { transportMessage.sendToTarget() }
+                                }
                             }
+                        },
+                        onRelease = { released ->
+                            if (popupWebView === released) popupWebView = null
+                            released.stopLoading()
+                            released.destroy()
                         },
                     )
                 }

@@ -27,6 +27,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
@@ -142,7 +144,13 @@ internal fun <T : Any> NodysseyNavDisplay(
         ) {
             NavDisplay(
                 // Page slides stay inside the content pane; shared elements use the outer overlay.
-                modifier = Modifier.clipToBounds(),
+                modifier = Modifier
+                    .clipToBounds()
+                    .onGloballyPositioned { coords ->
+                        if (coords.isAttached) {
+                            backCard.updateSceneBounds(coords.positionInRoot(), coords.size)
+                        }
+                    },
                 sceneState = sceneState,
                 navigationEventState = backState,
                 transitionSpec = {

@@ -28,6 +28,7 @@ import io.github.nodyssey.data.offline.OfflineWork
 import io.github.nodyssey.di.AndroidAppContainer
 import io.github.nodyssey.di.AndroidSiteDatabases
 import io.github.nodyssey.di.DefaultAppContainer
+import io.github.nodyssey.di.settingsDataStore
 import io.github.nodyssey.image.AvifImageDecoder
 import io.github.nodyssey.image.EinkAwareCrossfade
 import io.github.nodyssey.image.ImageCallRouter
@@ -106,6 +107,11 @@ open class NodysseyApp :
 
     override fun onCreate() {
         super.onCreate()
+        // Prewarm settings DataStore on IO in parallel with Conscrypt + WebView UA init so
+        // MainActivity.readSettingsForFirstFrame hits warm in-memory state instead of disk wait.
+        applicationScope.launch(Dispatchers.IO) {
+            runCatchingExceptCancellation { settingsDataStore.data.first() }
+        }
         BundledEch.install()
         val webViewNetworkState = { webViewProxy.state }
         fun newContainer() = DefaultAppContainer(
@@ -134,7 +140,9 @@ open class NodysseyApp :
         )
         enableDebugStrictMode()
 
-        NotificationChannels.ensure(this)
+        applicationScope.launch(Dispatchers.IO) {
+            NotificationChannels.ensure(this@NodysseyApp)
+        }
         applicationScope.launch {
             runCatchingExceptCancellation { container.lotteryRepository?.synchronize() }
         }

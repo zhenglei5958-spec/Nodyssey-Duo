@@ -36,7 +36,9 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -68,6 +70,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TileMode
@@ -89,6 +92,7 @@ import io.github.nodyssey.duo.hot.DuoHotItem
 import io.github.nodyssey.duo.hot.DuoHotResult
 import io.github.nodyssey.duo.hot.DuoHotWindow
 import io.github.nodyssey.model.FeedSort
+import io.github.nodyssey.model.PostSummary
 import io.github.nodyssey.ui.common.backGestureBlurSupported
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.action_close
@@ -129,12 +133,13 @@ import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaSpinner
 import io.github.plaza.designsys.component.TonalTag
 import io.github.plaza.designsys.theme.LiquidMotion
-import io.github.plaza.designsys.theme.LocalEinkMode
 import io.github.plaza.designsys.theme.LocalPlazaDarkTheme
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.Spacing
+import io.github.plaza.designsys.theme.isLiquidMotionReduced
 import io.github.plaza.designsys.theme.liquidGlassHairline
 import io.github.plaza.designsys.theme.liquidPressScale
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
@@ -184,12 +189,20 @@ class DuoHomeDrawerState(
         animateTo(target = 0f, side = DuoDrawerSide.NONE, eink = eink)
     }
 
-    internal suspend fun snapToDrag(rawFraction: Float) {
-        val limited = if (abs(rawFraction) > 1f) {
-            val overshoot = abs(rawFraction) - 1f
-            sign(rawFraction) * (1f + LiquidMotion.rubberBand(overshoot, MAX_OVERSHOOT_FRACTION))
+    internal suspend fun snapToDrag(
+        rawFraction: Float,
+        originSide: DuoDrawerSide = DuoDrawerSide.NONE,
+    ) {
+        val clampedByOrigin = when (originSide) {
+            DuoDrawerSide.LEFT_BOARDS -> rawFraction.coerceAtLeast(0f)
+            DuoDrawerSide.RIGHT_HOT -> rawFraction.coerceAtMost(0f)
+            DuoDrawerSide.NONE -> rawFraction
+        }
+        val limited = if (abs(clampedByOrigin) > 1f) {
+            val overshoot = abs(clampedByOrigin) - 1f
+            sign(clampedByOrigin) * (1f + LiquidMotion.rubberBand(overshoot, MAX_OVERSHOOT_FRACTION))
         } else {
-            rawFraction
+            clampedByOrigin
         }
         offsetFraction.snapTo(limited)
     }
@@ -199,16 +212,31 @@ class DuoHomeDrawerState(
         drawerWidthPx: Float,
         flingThresholdPxPerSec: Float,
         eink: Boolean,
+        originSide: DuoDrawerSide = openSide,
     ) {
         val current = offsetFraction.value
-        val targetSide = when {
-            current > 0.15f && velocityPxPerSec <= -flingThresholdPxPerSec -> DuoDrawerSide.NONE
-            current < -0.15f && velocityPxPerSec >= flingThresholdPxPerSec -> DuoDrawerSide.NONE
-            velocityPxPerSec >= flingThresholdPxPerSec && current > -0.15f -> DuoDrawerSide.LEFT_BOARDS
-            velocityPxPerSec <= -flingThresholdPxPerSec && current < 0.15f -> DuoDrawerSide.RIGHT_HOT
-            current >= OPEN_FRACTION_THRESHOLD -> DuoDrawerSide.LEFT_BOARDS
-            current <= -OPEN_FRACTION_THRESHOLD -> DuoDrawerSide.RIGHT_HOT
-            else -> DuoDrawerSide.NONE
+        val targetSide = when (originSide) {
+            DuoDrawerSide.LEFT_BOARDS ->
+                if (velocityPxPerSec <= -flingThresholdPxPerSec || current < 1f - OPEN_FRACTION_THRESHOLD) {
+                    DuoDrawerSide.NONE
+                } else {
+                    DuoDrawerSide.LEFT_BOARDS
+                }
+
+            DuoDrawerSide.RIGHT_HOT ->
+                if (velocityPxPerSec >= flingThresholdPxPerSec || current > -(1f - OPEN_FRACTION_THRESHOLD)) {
+                    DuoDrawerSide.NONE
+                } else {
+                    DuoDrawerSide.RIGHT_HOT
+                }
+
+            DuoDrawerSide.NONE -> when {
+                velocityPxPerSec >= flingThresholdPxPerSec && current >= 0f -> DuoDrawerSide.LEFT_BOARDS
+                velocityPxPerSec <= -flingThresholdPxPerSec && current <= 0f -> DuoDrawerSide.RIGHT_HOT
+                current >= OPEN_FRACTION_THRESHOLD -> DuoDrawerSide.LEFT_BOARDS
+                current <= -OPEN_FRACTION_THRESHOLD -> DuoDrawerSide.RIGHT_HOT
+                else -> DuoDrawerSide.NONE
+            }
         }
         val targetFraction = when (targetSide) {
             DuoDrawerSide.LEFT_BOARDS -> 1f
@@ -256,7 +284,7 @@ fun DuoBoardIndicatorPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val eink = LocalEinkMode.current
+    val eink = isLiquidMotionReduced()
     val darkTheme = LocalPlazaDarkTheme.current
     val layers = LocalPlazaLayers.current
     val interactionSource = remember { MutableInteractionSource() }
@@ -317,7 +345,7 @@ fun DuoHotListButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val eink = LocalEinkMode.current
+    val eink = isLiquidMotionReduced()
     val darkTheme = LocalPlazaDarkTheme.current
     val layers = LocalPlazaLayers.current
     val interactionSource = remember { MutableInteractionSource() }
@@ -376,15 +404,61 @@ fun DuoHomeDualDrawerHost(
     onSelectBoard: (String?) -> Unit,
     onSelectSort: (FeedSort) -> Unit,
     hotFeedRepository: DuoHotFeedRepository?,
-    onOpenPost: (Long) -> Unit,
+    onOpenPost: (PostSummary) -> Unit,
     modifier: Modifier = Modifier,
     onDrawerProgressChange: (Float) -> Unit = {},
     content: @Composable () -> Unit,
 ) {
-    val eink = LocalEinkMode.current
+    val eink = isLiquidMotionReduced()
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val currentOnProgress by rememberUpdatedState(onDrawerProgressChange)
+
+    // Hoist right hot-drawer state & scroll positions so closing the drawer never discards
+    // loaded items or flashes Loading when reopening onto a warm in-memory cache.
+    val hotWindows = remember { listOf(DuoHotWindow.TODAY, DuoHotWindow.DAY_LATEST, DuoHotWindow.WEEK) }
+    var selectedHotTab by rememberSaveable { mutableIntStateOf(0) }
+    var hotRefreshToken by remember { mutableIntStateOf(0) }
+    var handledHotRefreshToken by remember { mutableIntStateOf(0) }
+    var hotLoadedTab by remember { mutableIntStateOf(-1) }
+    var hotUiState by remember(hotFeedRepository) {
+        mutableStateOf<HotDrawerUiState>(
+            if (hotFeedRepository == null) HotDrawerUiState.Unavailable else HotDrawerUiState.Loading,
+        )
+    }
+    val hotListState = rememberLazyListState()
+    val shouldLoadHot by remember(state) {
+        derivedStateOf {
+            state.openSide == DuoDrawerSide.RIGHT_HOT || state.offsetFraction.value < -0.08f
+        }
+    }
+    LaunchedEffect(hotFeedRepository, shouldLoadHot, selectedHotTab, hotRefreshToken) {
+        if (hotFeedRepository == null) {
+            hotUiState = HotDrawerUiState.Unavailable
+            return@LaunchedEffect
+        }
+        if (!shouldLoadHot) return@LaunchedEffect
+        val forceRefresh = hotRefreshToken > handledHotRefreshToken
+        val tabChanged = selectedHotTab != hotLoadedTab
+        if (!forceRefresh && !tabChanged && hotUiState is HotDrawerUiState.Loaded) return@LaunchedEffect
+        handledHotRefreshToken = hotRefreshToken
+        if (forceRefresh || hotUiState !is HotDrawerUiState.Loaded) {
+            hotUiState = HotDrawerUiState.Loading
+        }
+        val window = hotWindows[selectedHotTab.coerceIn(0, hotWindows.lastIndex)]
+        val result = hotFeedRepository.fetch(window = window, forceRefresh = forceRefresh)
+        hotUiState = when (result) {
+            is DuoHotResult.Success -> {
+                hotLoadedTab = selectedHotTab
+                HotDrawerUiState.Loaded(
+                    items = result.items,
+                    partialFailure = result.partialFailure,
+                )
+            }
+
+            is DuoHotResult.Error -> HotDrawerUiState.Error(result.message)
+        }
+    }
 
     LaunchedEffect(state) {
         snapshotFlow { abs(state.offsetFraction.value).coerceIn(0f, 1f) }
@@ -395,7 +469,10 @@ fun DuoHomeDualDrawerHost(
         onDispose { currentOnProgress(0f) }
     }
 
-    PlazaBackHandler(enabled = state.isOpen) {
+    val isDrawerActive by remember(state) {
+        derivedStateOf { state.isOpen || abs(state.offsetFraction.value) > 0.001f }
+    }
+    PlazaBackHandler(enabled = isDrawerActive) {
         scope.launch { state.close(eink = eink) }
     }
 
@@ -412,65 +489,95 @@ fun DuoHomeDualDrawerHost(
         val drawerProgressProvider: () -> Float = remember(state) {
             { abs(state.offsetFraction.value).coerceIn(0f, 1f) }
         }
+        val dragUpdates = remember(state) { Channel<Pair<Float, DuoDrawerSide>>(Channel.CONFLATED) }
+        LaunchedEffect(state, dragUpdates) {
+            for ((rawFraction, originSide) in dragUpdates) {
+                state.snapToDrag(rawFraction, originSide)
+            }
+        }
 
-        val dragModifier = Modifier.pointerInput(containerWidthPx, drawerWidthPx) {
+        val dragModifier = Modifier.pointerInput(state, containerWidthPx, drawerWidthPx, edgeExclusionPx, flingThresholdPx) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
-                val startedClosed = !state.isOpen && abs(state.offsetFraction.value) < 0.01f
-                if (startedClosed) {
-                    val inSafeInterior = down.position.x > edgeExclusionPx &&
-                        down.position.x < containerWidthPx - edgeExclusionPx
-                    if (!inSafeInterior) return@awaitEachGesture
-                }
+                val inSafeInterior = down.position.x > edgeExclusionPx &&
+                    down.position.x < containerWidthPx - edgeExclusionPx
+                if (!inSafeInterior) return@awaitEachGesture
 
                 var totalDx = 0f
                 var totalDy = 0f
                 var claiming = false
+                var settled = false
                 var startFraction = state.offsetFraction.value
+                var gestureOriginSide = when {
+                    startFraction > 0.01f -> DuoDrawerSide.LEFT_BOARDS
+                    startFraction < -0.01f -> DuoDrawerSide.RIGHT_HOT
+                    else -> state.openSide
+                }
                 val touchSlop = viewConfiguration.touchSlop
                 val velocityTracker = VelocityTracker()
                 velocityTracker.addPosition(down.uptimeMillis, down.position)
 
-                while (true) {
-                    val event = awaitPointerEvent()
-                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                    if (!change.pressed) {
-                        if (claiming) {
-                            change.consume()
-                            val vx = velocityTracker.calculateVelocity().x
-                            scope.launch {
-                                state.settle(
-                                    velocityPxPerSec = vx,
-                                    drawerWidthPx = drawerWidthPx,
-                                    flingThresholdPxPerSec = flingThresholdPx,
-                                    eink = currentEink,
-                                )
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            if (claiming) {
+                                change.consume()
+                                dragUpdates.tryReceive()
+                                val vx = velocityTracker.calculateVelocity().x
+                                settled = true
+                                scope.launch {
+                                    state.settle(
+                                        velocityPxPerSec = vx,
+                                        drawerWidthPx = drawerWidthPx,
+                                        flingThresholdPxPerSec = flingThresholdPx,
+                                        eink = currentEink,
+                                        originSide = gestureOriginSide,
+                                    )
+                                }
+                            }
+                            break
+                        }
+
+                        val delta = change.positionChange()
+                        totalDx += delta.x
+                        totalDy += delta.y
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+
+                        if (!claiming) {
+                            if (change.isConsumed) return@awaitEachGesture
+                            if (abs(totalDy) > touchSlop && abs(totalDy) * VERTICAL_BIAS >= abs(totalDx)) {
+                                return@awaitEachGesture
+                            }
+                            if (abs(totalDx) > touchSlop && abs(totalDx) > abs(totalDy) * HORIZONTAL_CLAIM_RATIO) {
+                                claiming = true
+                                startFraction = state.offsetFraction.value
+                                gestureOriginSide = when {
+                                    startFraction > 0.01f -> DuoDrawerSide.LEFT_BOARDS
+                                    startFraction < -0.01f -> DuoDrawerSide.RIGHT_HOT
+                                    else -> state.openSide
+                                }
                             }
                         }
-                        break
-                    }
 
-                    val delta = change.positionChange()
-                    totalDx += delta.x
-                    totalDy += delta.y
-                    velocityTracker.addPosition(change.uptimeMillis, change.position)
-
-                    if (!claiming) {
-                        if (change.isConsumed) return@awaitEachGesture
-                        if (abs(totalDy) > touchSlop && abs(totalDy) * VERTICAL_BIAS >= abs(totalDx)) {
-                            return@awaitEachGesture
-                        }
-                        if (abs(totalDx) > touchSlop && abs(totalDx) > abs(totalDy) * HORIZONTAL_CLAIM_RATIO) {
-                            claiming = true
-                            startFraction = state.offsetFraction.value
+                        if (claiming) {
+                            change.consume()
+                            val nextRaw = startFraction + (totalDx / drawerWidthPx.coerceAtLeast(1f))
+                            dragUpdates.trySend(nextRaw to gestureOriginSide)
                         }
                     }
-
-                    if (claiming) {
-                        change.consume()
-                        val nextRaw = startFraction + (totalDx / drawerWidthPx.coerceAtLeast(1f))
+                } finally {
+                    if (claiming && !settled) {
+                        dragUpdates.tryReceive()
                         scope.launch {
-                            state.snapToDrag(nextRaw)
+                            state.settle(
+                                velocityPxPerSec = 0f,
+                                drawerWidthPx = drawerWidthPx,
+                                flingThresholdPxPerSec = flingThresholdPx,
+                                eink = currentEink,
+                                originSide = gestureOriginSide,
+                            )
                         }
                     }
                 }
@@ -506,17 +613,18 @@ fun DuoHomeDualDrawerHost(
                 content()
             }
 
-            // Scrim overlay driven by offsetFraction; clickable only while a drawer is open.
+            // Scrim overlay driven in draw phase (zero offscreen layer or fill draw when resting).
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer {
+                    .drawBehind {
                         val p = abs(state.offsetFraction.value).coerceIn(0f, 1f)
-                        alpha = p * 0.38f
+                        if (p > 0.001f) {
+                            drawRect(Color.Black, alpha = p * 0.38f)
+                        }
                     }
-                    .background(Color.Black)
                     .then(
-                        if (state.isOpen) {
+                        if (isDrawerActive) {
                             Modifier.clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
@@ -569,10 +677,14 @@ fun DuoHomeDualDrawerHost(
             if (showRightPanel) {
                 RightHotDrawerPanel(
                     width = drawerWidthDp,
-                    hotFeedRepository = hotFeedRepository,
-                    active = state.openSide == DuoDrawerSide.RIGHT_HOT,
-                    onOpenPost = { postId ->
-                        onOpenPost(postId)
+                    canRefresh = hotFeedRepository != null,
+                    uiState = hotUiState,
+                    selectedTab = selectedHotTab,
+                    onSelectTab = { selectedHotTab = it },
+                    onRefresh = { hotRefreshToken++ },
+                    listState = hotListState,
+                    onOpenPost = { summary ->
+                        onOpenPost(summary)
                         scope.launch { state.close(eink = eink) }
                     },
                     onClose = { scope.launch { state.close(eink = eink) } },
@@ -606,7 +718,7 @@ private fun LeftBoardsDrawerPanel(
     progressProvider: () -> Float,
     modifier: Modifier = Modifier,
 ) {
-    val eink = LocalEinkMode.current
+    val eink = isLiquidMotionReduced()
     val darkTheme = LocalPlazaDarkTheme.current
     val layers = LocalPlazaLayers.current
     val density = LocalDensity.current
@@ -855,51 +967,24 @@ private sealed interface HotDrawerUiState {
 @Composable
 private fun RightHotDrawerPanel(
     width: Dp,
-    hotFeedRepository: DuoHotFeedRepository?,
-    active: Boolean,
-    onOpenPost: (Long) -> Unit,
+    canRefresh: Boolean,
+    uiState: HotDrawerUiState,
+    selectedTab: Int,
+    onSelectTab: (Int) -> Unit,
+    onRefresh: () -> Unit,
+    listState: LazyListState,
+    onOpenPost: (PostSummary) -> Unit,
     onClose: () -> Unit,
     progressProvider: () -> Float,
     modifier: Modifier = Modifier,
 ) {
-    val eink = LocalEinkMode.current
+    val eink = isLiquidMotionReduced()
     val darkTheme = LocalPlazaDarkTheme.current
     val layers = LocalPlazaLayers.current
     val density = LocalDensity.current
     val slideDistancePx = with(density) { CAPSULE_SLIDE_DISTANCE.toPx() }
     val panelShape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp)
     val panelBg = layers.card.copy(alpha = if (eink) 1f else 0.97f)
-
-    val windows = remember { listOf(DuoHotWindow.TODAY, DuoHotWindow.DAY_LATEST, DuoHotWindow.WEEK) }
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
-    var refreshToken by remember { mutableIntStateOf(0) }
-    var handledRefreshToken by remember { mutableIntStateOf(0) }
-    var uiState by remember {
-        mutableStateOf<HotDrawerUiState>(
-            if (hotFeedRepository == null) HotDrawerUiState.Unavailable else HotDrawerUiState.Loading,
-        )
-    }
-
-    LaunchedEffect(hotFeedRepository, active, selectedTab, refreshToken) {
-        if (hotFeedRepository == null) {
-            uiState = HotDrawerUiState.Unavailable
-            return@LaunchedEffect
-        }
-        if (!active) return@LaunchedEffect
-        val forceRefresh = refreshToken > handledRefreshToken
-        handledRefreshToken = refreshToken
-        uiState = HotDrawerUiState.Loading
-        val window = windows[selectedTab.coerceIn(0, windows.lastIndex)]
-        val result = hotFeedRepository.fetch(window = window, forceRefresh = forceRefresh)
-        uiState = when (result) {
-            is DuoHotResult.Success -> HotDrawerUiState.Loaded(
-                items = result.items,
-                partialFailure = result.partialFailure,
-            )
-
-            is DuoHotResult.Error -> HotDrawerUiState.Error(result.message)
-        }
-    }
 
     val tabLabels = listOf(
         stringResource(Res.string.duo_hot_tab_today),
@@ -954,7 +1039,7 @@ private fun RightHotDrawerPanel(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    IconButton(onClick = { refreshToken++ }, enabled = hotFeedRepository != null) {
+                    IconButton(onClick = onRefresh, enabled = canRefresh) {
                         PlazaIcon(Icons.Default.Refresh, contentDescription = stringResource(Res.string.action_refresh))
                     }
                     IconButton(onClick = onClose) {
@@ -972,7 +1057,7 @@ private fun RightHotDrawerPanel(
                         val slideSpec = LiquidMotion.tabSettleSpec<IntOffset>(eink = eink)
                         (fadeIn(fadeSpec) + slideInHorizontally(slideSpec) { it / 16 }) togetherWith
                             (fadeOut(fadeSpec) + slideOutHorizontally(slideSpec) { -it / 16 }) using
-                            SizeTransform(clip = false) { _, _ -> sizeSpec }
+                            SizeTransform(clip = true) { _, _ -> sizeSpec }
                     },
                     label = "duo-hot-drawer-state",
                     modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -1010,7 +1095,7 @@ private fun RightHotDrawerPanel(
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .clickable { refreshToken++ }
+                                    .clickable(onClick = onRefresh)
                                     .padding(Spacing.xl)
                                     .navigationBarsPadding(),
                                 contentAlignment = Alignment.Center,
@@ -1037,6 +1122,7 @@ private fun RightHotDrawerPanel(
                                 }
                             } else {
                                 LazyColumn(
+                                    state = listState,
                                     modifier = Modifier.fillMaxSize(),
                                     contentPadding = PaddingValues(horizontal = Spacing.md, vertical = Spacing.sm),
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1057,7 +1143,7 @@ private fun RightHotDrawerPanel(
                                     ) { item ->
                                         HotThreadRow(
                                             item = item,
-                                            onClick = { onOpenPost(item.summary.postId) },
+                                            onClick = { onOpenPost(item.summary) },
                                             eink = eink,
                                             darkTheme = darkTheme,
                                         )
@@ -1075,7 +1161,7 @@ private fun RightHotDrawerPanel(
             LiquidGlassBottomCapsule(
                 items = tabLabels,
                 selectedIndex = selectedTab,
-                onSelect = { selectedTab = it },
+                onSelect = onSelectTab,
                 eink = eink,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -1214,22 +1300,21 @@ private fun formatOneDecimal(value: Double): String {
 }
 
 private class DrawerBlurCache {
-    private var cachedBlurDp: Int = -1
     private var cachedDensity: Float = -1f
-    private var cachedEffect: BlurEffect? = null
+    private val effects = arrayOfNulls<BlurEffect>(MAX_FEED_BLUR_DP + 1)
 
     fun effectFor(
         blurDp: Int,
         density: Float,
     ): BlurEffect? {
-        val px = blurDp * density
-        if (blurDp <= 0 || px < 1f) return null
-        if (cachedBlurDp != blurDp || cachedDensity != density) {
-            cachedBlurDp = blurDp
+        val clamped = blurDp.coerceIn(0, MAX_FEED_BLUR_DP)
+        val px = clamped * density
+        if (clamped <= 0 || px < 1f) return null
+        if (cachedDensity != density) {
             cachedDensity = density
-            cachedEffect = BlurEffect(px, px, TileMode.Clamp)
+            effects.fill(null)
         }
-        return cachedEffect
+        return effects[clamped] ?: BlurEffect(px, px, TileMode.Clamp).also { effects[clamped] = it }
     }
 }
 

@@ -47,6 +47,7 @@ class UserscriptStore(
     private val requireCache = LinkedHashMap<String, String>(8, 0.75f, true)
     private var cachedTextBytes = 0
     private val storageCaches = ConcurrentHashMap<String, ConcurrentHashMap<String, String>>()
+    private val storageByteTotals = ConcurrentHashMap<String, Long>()
     private val storageLocks = ConcurrentHashMap<String, Any>()
     private val dirtyScripts = ConcurrentHashMap.newKeySet<String>()
     private val flushJobs = ConcurrentHashMap<String, Job>()
@@ -170,6 +171,7 @@ class UserscriptStore(
                 flushJobs.remove(scriptId)?.cancel()
                 dirtyScripts.remove(scriptId)
                 storageCaches.remove(scriptId)
+                storageByteTotals.remove(scriptId)
                 runCatching { scriptFile(scriptId).delete() }
                 runCatching { storageFile(scriptId).delete() }
             }
@@ -194,20 +196,23 @@ class UserscriptStore(
         jsonValue: String,
     ): Boolean {
         if (!isSafeId(scriptId) || key.length > MAX_KEY_LENGTH) return false
-        val valueBytes = jsonValue.toByteArray(Charsets.UTF_8).size
+        val valueBytes = utf8ByteLength(jsonValue)
         if (valueBytes > MAX_VALUE_BYTES) return false
+        val keyBytes = utf8ByteLength(key)
+        val newEntryBytes = (keyBytes + valueBytes).toLong()
 
         val lock = storageLocks.getOrPut(scriptId) { Any() }
         synchronized(lock) {
             if (getScript(scriptId) == null) return false
             val map = loadStorageMap(scriptId)
-            var totalBytes = valueBytes + key.toByteArray(Charsets.UTF_8).size
-            for ((k, v) in map) {
-                if (k == key) continue
-                totalBytes += k.toByteArray(Charsets.UTF_8).size + v.toByteArray(Charsets.UTF_8).size
-                if (totalBytes > MAX_SCRIPT_STORAGE_BYTES) return false
-            }
+            val oldValue = map[key]
+            if (oldValue == jsonValue) return true
+            val oldEntryBytes = if (oldValue != null) (keyBytes + utf8ByteLength(oldValue)).toLong() else 0L
+            val currentTotal = storageByteTotals[scriptId] ?: computeMapBytes(map)
+            val nextTotal = currentTotal - oldEntryBytes + newEntryBytes
+            if (nextTotal > MAX_SCRIPT_STORAGE_BYTES) return false
             map[key] = jsonValue
+            storageByteTotals[scriptId] = nextTotal
         }
         // storageEntryCount is batched inside flushScript() to avoid registry churn on bursts.
         scheduleFlush(scriptId)
@@ -219,8 +224,21 @@ class UserscriptStore(
         key: String,
     ) {
         if (!isSafeId(scriptId)) return
-        val map = loadStorageMap(scriptId)
-        if (map.remove(key) != null) {
+        val lock = storageLocks.getOrPut(scriptId) { Any() }
+        var removed = false
+        synchronized(lock) {
+            val map = loadStorageMap(scriptId)
+            val oldValue = map.remove(key)
+            if (oldValue != null) {
+                removed = true
+                val delta = (utf8ByteLength(key) + utf8ByteLength(oldValue)).toLong()
+                val currentTotal = storageByteTotals[scriptId]
+                if (currentTotal != null) {
+                    storageByteTotals[scriptId] = (currentTotal - delta).coerceAtLeast(0L)
+                }
+            }
+        }
+        if (removed) {
             scheduleFlush(scriptId)
         }
     }
@@ -230,6 +248,14 @@ class UserscriptStore(
         return loadStorageMap(scriptId).keys.toList().sorted()
     }
 
+    fun snapshotStorageJson(scriptId: String): String {
+        if (!isSafeId(scriptId)) return "{}"
+        val lock = storageLocks.getOrPut(scriptId) { Any() }
+        val snapshot = synchronized(lock) { loadStorageMap(scriptId).toMap() }
+        if (snapshot.isEmpty()) return "{}"
+        return jsonCodec.encodeToString(snapshot)
+    }
+
     fun clearStorage(scriptId: String) {
         if (!isSafeId(scriptId)) return
         val lock = storageLocks.getOrPut(scriptId) { Any() }
@@ -237,6 +263,7 @@ class UserscriptStore(
             flushJobs.remove(scriptId)?.cancel()
             dirtyScripts.remove(scriptId)
             loadStorageMap(scriptId).clear()
+            storageByteTotals[scriptId] = 0L
             runCatching { storageFile(scriptId).delete() }
         }
         updateStorageCount(scriptId, 0)
@@ -319,12 +346,21 @@ class UserscriptStore(
                     cachedRequires = reqHashes,
                     storageEntryCount = entry.storage.size,
                 )
-            val map = loadStorageMap(safeId)
-            map.clear()
-            for ((k, v) in entry.storage) {
-                if (k.length <= MAX_KEY_LENGTH && v.toByteArray(Charsets.UTF_8).size <= MAX_VALUE_BYTES) {
+            val lock = storageLocks.getOrPut(safeId) { Any() }
+            synchronized(lock) {
+                val map = loadStorageMap(safeId)
+                map.clear()
+                var totalBytes = 0L
+                for ((k, v) in entry.storage) {
+                    if (k.length > MAX_KEY_LENGTH) continue
+                    val valBytes = utf8ByteLength(v)
+                    if (valBytes > MAX_VALUE_BYTES) continue
+                    val pairBytes = (utf8ByteLength(k) + valBytes).toLong()
+                    if (totalBytes + pairBytes > MAX_SCRIPT_STORAGE_BYTES) break
                     map[k] = v
+                    totalBytes += pairBytes
                 }
+                storageByteTotals[safeId] = totalBytes
             }
             dirtyScripts.add(safeId)
             flushScript(safeId)
@@ -344,8 +380,17 @@ class UserscriptStore(
                     map.putAll(decoded)
                 }
             }
+            storageByteTotals[scriptId] = computeMapBytes(map)
             map
         }
+
+    private fun computeMapBytes(map: Map<String, String>): Long {
+        var total = 0L
+        for ((k, v) in map) {
+            total += utf8ByteLength(k).toLong() + utf8ByteLength(v).toLong()
+        }
+        return total
+    }
 
     private fun scheduleFlush(scriptId: String) {
         dirtyScripts.add(scriptId)
@@ -364,6 +409,7 @@ class UserscriptStore(
         scope.launch(ioDispatcher) {
             for (script in enabled) {
                 readSource(script.id)
+                loadStorageMap(script.id)
                 script.cachedRequires.values.distinct().forEach(::readRequire)
             }
         }
@@ -484,6 +530,30 @@ class UserscriptStore(
         private val HEX_HASH_REGEX = Regex("""^[a-f0-9]{64}$""")
 
         fun isSafeId(id: String): Boolean = SAFE_ID_REGEX.matches(id)
+
+        internal fun utf8ByteLength(cs: CharSequence): Int {
+            var count = 0
+            var i = 0
+            val len = cs.length
+            while (i < len) {
+                val c = cs[i]
+                when {
+                    c.code <= 0x7F -> count += 1
+                    c.code <= 0x7FF -> count += 2
+                    c.isHighSurrogate() -> {
+                        if (i + 1 < len && cs[i + 1].isLowSurrogate()) {
+                            count += 4
+                            i++
+                        } else {
+                            count += 3
+                        }
+                    }
+                    else -> count += 3
+                }
+                i++
+            }
+            return count
+        }
 
         private fun sanitizeHash(hash: String): String? = hash.lowercase().takeIf { HEX_HASH_REGEX.matches(it) }
 

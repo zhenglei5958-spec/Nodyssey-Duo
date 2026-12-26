@@ -628,27 +628,36 @@ fun PostDetailScreen(
             if (!current.hasContent || (page == 1 && !listState.canScrollBackward)) return@snapshotFlow null
             val firstSlot = listState.firstVisibleItemIndex - current.headerItemCount
             val firstFloor = index.visibleIndices.getOrNull(firstSlot)?.let { current.comments.getOrNull(it)?.floor }
-            val visibleSlots =
-                listState.layoutInfo.visibleItemsInfo.mapNotNull { item ->
-                    val slot = item.index - current.headerItemCount
-                    slot.takeIf { it in index.visibleIndices.indices }
-                }
             val latestFloor = index.loadedFloor
-            val reachedEnd =
-                current.lastLoadedPage >= current.totalPages &&
-                    (!listState.canScrollForward || visibleSlots.lastOrNull() == index.visibleIndices.lastIndex)
-            if (reachedEnd && latestFloor > 0) {
-                val lastVisibleIndex =
-                    visibleSlots
-                        .asReversed()
-                        .map { index.visibleIndices[it] }
-                        .firstOrNull { !current.isCrossPageHotCopy(it) }
-                val lastVisiblePage = lastVisibleIndex?.let { current.commentPages.getOrNull(it) }
-                val foldedLatestVisible =
-                    latestFloor in index.foldedFloors &&
-                        index.floorPositions[latestFloor]?.let { it in visibleSlots } == true
-                if (foldedLatestVisible || (lastVisiblePage != null && lastVisiblePage > page)) {
-                    return@snapshotFlow current.totalPages.coerceAtLeast(1) to "#$latestFloor"
+            // Avoid reading `layoutInfo` (which invalidates on every scrolled pixel at 120Hz and
+            // allocates visibleItemsInfo) unless the final page is actually loaded.
+            if (current.lastLoadedPage >= current.totalPages && latestFloor > 0) {
+                val visibleItems = listState.layoutInfo.visibleItemsInfo
+                var maxVisibleSlot = -1
+                var lastNonHotCommentIdx: Int? = null
+                val foldedLatestSlot =
+                    if (latestFloor in index.foldedFloors) index.floorPositions[latestFloor] else null
+                var foldedLatestVisible = false
+                for (i in visibleItems.lastIndex downTo 0) {
+                    val slot = visibleItems[i].index - current.headerItemCount
+                    if (slot !in index.visibleIndices.indices) continue
+                    if (slot > maxVisibleSlot) maxVisibleSlot = slot
+                    if (foldedLatestSlot != null && slot == foldedLatestSlot) {
+                        foldedLatestVisible = true
+                    }
+                    if (lastNonHotCommentIdx == null) {
+                        val cIdx = index.visibleIndices[slot]
+                        if (!current.isCrossPageHotCopy(cIdx)) {
+                            lastNonHotCommentIdx = cIdx
+                        }
+                    }
+                }
+                val reachedEnd = !listState.canScrollForward || maxVisibleSlot == index.visibleIndices.lastIndex
+                if (reachedEnd) {
+                    val lastVisiblePage = lastNonHotCommentIdx?.let { current.commentPages.getOrNull(it) }
+                    if (foldedLatestVisible || (lastVisiblePage != null && lastVisiblePage > page)) {
+                        return@snapshotFlow current.totalPages.coerceAtLeast(1) to "#$latestFloor"
+                    }
                 }
             }
             page to firstFloor
@@ -1579,51 +1588,89 @@ private fun DetailTopBar(
     val eink = LocalEinkMode.current
     val backdrop = LocalLiquidGlassBackdrop.current
 
-    val nativeMenu = buildList {
-        onOriginal?.let {
-            add(GlassMenuAction(openOriginalPostLabel, it, symbol = "arrow.up.to.line", icon = PlazaIcons.VerticalAlignTop))
-        }
+    val collectLabel =
         collected?.let { saved ->
+            stringResource(if (saved) Res.string.post_collected_action else Res.string.post_collect_action)
+        }
+    val refreshLabel = stringResource(Res.string.action_refresh)
+    val copyLinkLabel = stringResource(Res.string.action_copy_link)
+    val trackLabel = stringResource(Res.string.post_track_thread)
+
+    val nativeMenu = remember(
+        onOriginal,
+        openOriginalPostLabel,
+        collected,
+        collectLabel,
+        onCollect,
+        collectPending,
+        refreshLabel,
+        onRefresh,
+        copyLinkLabel,
+        postUrl,
+        linkCopied,
+        shareLabel,
+        title,
+        tracked,
+        trackLabel,
+        onToggleTrack,
+    ) {
+        buildList {
+            onOriginal?.let {
+                add(GlassMenuAction(openOriginalPostLabel, it, symbol = "arrow.up.to.line", icon = PlazaIcons.VerticalAlignTop))
+            }
+            collected?.let { saved ->
+                add(
+                    GlassMenuAction(
+                        label = collectLabel.orEmpty(),
+                        onClick = onCollect,
+                        symbol = if (saved) "bookmark.fill" else "bookmark",
+                        icon = if (saved) PlazaIcons.Bookmark else PlazaIcons.BookmarkBorder,
+                        enabled = !collectPending,
+                    ),
+                )
+            }
+            // The menu twin of pull-to-refresh, for the reader who is thirty floors down and
+            // not about to scroll back up to pull.
+            add(
+                GlassMenuAction(refreshLabel, onRefresh, symbol = "arrow.clockwise", icon = Icons.Default.Refresh),
+            )
             add(
                 GlassMenuAction(
-                    label = stringResource(if (saved) Res.string.post_collected_action else Res.string.post_collect_action),
-                    onClick = onCollect,
-                    symbol = if (saved) "bookmark.fill" else "bookmark",
-                    icon = if (saved) PlazaIcons.Bookmark else PlazaIcons.BookmarkBorder,
-                    enabled = !collectPending,
+                    copyLinkLabel,
+                    { copy("post", postUrl, linkCopied) },
+                    symbol = "link",
+                    icon = PlazaIcons.Link,
                 ),
             )
-        }
-        // The menu twin of pull-to-refresh, for the reader who is thirty floors down and
-        // not about to scroll back up to pull.
-        add(
-            GlassMenuAction(stringResource(Res.string.action_refresh), onRefresh, symbol = "arrow.clockwise", icon = Icons.Default.Refresh),
-        )
-        add(
-            GlassMenuAction(
-                stringResource(Res.string.action_copy_link),
-                { copy("post", postUrl, linkCopied) },
-                symbol = "link",
-                icon = PlazaIcons.Link,
-            ),
-        )
-        add(
-            GlassMenuAction(
-                shareLabel,
-                { shareText("$title\n$postUrl", shareLabel) },
-                symbol = "square.and.arrow.up",
-                icon = Icons.Default.Share,
-            ),
-        )
-        tracked?.let { on ->
             add(
                 GlassMenuAction(
-                    label = stringResource(Res.string.post_track_thread),
-                    onClick = onToggleTrack,
-                    symbol = "bell",
-                    icon = Icons.Outlined.Notifications,
-                    selected = on,
+                    shareLabel,
+                    { shareText("$title\n$postUrl", shareLabel) },
+                    symbol = "square.and.arrow.up",
+                    icon = Icons.Default.Share,
                 ),
+            )
+            tracked?.let { on ->
+                add(
+                    GlassMenuAction(
+                        label = trackLabel,
+                        onClick = onToggleTrack,
+                        symbol = "bell",
+                        icon = Icons.Outlined.Notifications,
+                        selected = on,
+                    ),
+                )
+            }
+        }
+    }
+    val popupMenuItems = remember(nativeMenu) {
+        nativeMenu.map { action ->
+            LiquidGlassMenuItem(
+                label = action.label,
+                icon = action.icon,
+                enabled = action.enabled,
+                selected = action.selected,
+                onClick = action.onClick,
             )
         }
     }
@@ -1644,22 +1691,12 @@ private fun DetailTopBar(
             scrollEdgeColor = pageColor,
             barInsets = barInsets,
         ) {
-            val topScrimAlpha by animateFloatAsState(
-                targetValue = if (showTitle) 1f else 0f,
-                animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
-                label = "detailTopBarScrim",
-            )
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .glassFloatingTopBarScrim(
-                        layers = layers,
-                        darkTheme = darkTheme,
-                        backdrop = backdrop,
-                        baseColor = pageColor,
-                        scrimAlpha = topScrimAlpha,
-                    ),
-            ) {
+            Box(Modifier.fillMaxWidth()) {
+                DetailTopBarScrim(
+                    showTitle = showTitle,
+                    pageColor = pageColor,
+                    modifier = Modifier.matchParentSize(),
+                )
                 TopAppBar(
                     windowInsets = barInsets,
                     title = {
@@ -1767,15 +1804,7 @@ private fun DetailTopBar(
                                     LiquidGlassPopupMenu(
                                         expanded = menuOpen,
                                         onDismissRequest = { menuOpen = false },
-                                        items = nativeMenu.map { action ->
-                                            LiquidGlassMenuItem(
-                                                label = action.label,
-                                                icon = action.icon,
-                                                enabled = action.enabled,
-                                                selected = action.selected,
-                                                onClick = action.onClick,
-                                            )
-                                        },
+                                        items = popupMenuItems,
                                         eink = eink,
                                     )
                                 }
@@ -1801,6 +1830,31 @@ private fun DetailTopBar(
 private val TopBarHeight = 48.dp
 
 private val TopBarIconSize = 20.dp
+
+@Composable
+private fun DetailTopBarScrim(
+    showTitle: Boolean,
+    pageColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    val layers = LocalPlazaLayers.current
+    val darkTheme = LocalPlazaDarkTheme.current
+    val backdrop = LocalLiquidGlassBackdrop.current
+    val topScrimAlpha by animateFloatAsState(
+        targetValue = if (showTitle) 1f else 0f,
+        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+        label = "detailTopBarScrim",
+    )
+    Box(
+        modifier.glassFloatingTopBarScrim(
+            layers = layers,
+            darkTheme = darkTheme,
+            backdrop = backdrop,
+            baseColor = pageColor,
+            scrimAlpha = topScrimAlpha,
+        ),
+    )
+}
 
 /**
  * The thread as one scroll.
@@ -3945,44 +3999,48 @@ private fun FloorActionSheet(
                         }
                         duoGapsStore?.let { store ->
                             val relations = duoRelations ?: return@let
-                            val isFriend = relations.friends.containsKey(content.authorName)
-                            val isBlacklisted = relations.blacklist.containsKey(content.authorName)
-                            add(
-                                Triple(
-                                    PlazaIcons.Shield,
-                                    stringResource(
-                                        if (isFriend) Res.string.duo_nav_friend_remove else Res.string.duo_nav_friend_add,
-                                    ),
-                                ) {
-                                    sheetScope.launch {
-                                        if (isFriend) {
-                                            store.removeFriend(content.authorName)
-                                        } else {
-                                            store.addOrUpdateFriend(username = content.authorName, remark = "")
+                            if (relations.settings.showFriendButton) {
+                                val isFriend = relations.friends.containsKey(content.authorName)
+                                add(
+                                    Triple(
+                                        PlazaIcons.Shield,
+                                        stringResource(
+                                            if (isFriend) Res.string.duo_nav_friend_remove else Res.string.duo_nav_friend_add,
+                                        ),
+                                    ) {
+                                        sheetScope.launch {
+                                            if (isFriend) {
+                                                store.removeFriend(content.authorName)
+                                            } else {
+                                                store.addOrUpdateFriend(username = content.authorName, remark = "")
+                                            }
                                         }
-                                    }
-                                },
-                            )
-                            add(
-                                Triple(
-                                    PlazaIcons.VisibilityOff,
-                                    stringResource(
-                                        if (isBlacklisted) Res.string.duo_nav_blacklist_remove else Res.string.duo_nav_blacklist_add,
-                                    ),
-                                ) {
-                                    sheetScope.launch {
-                                        if (isBlacklisted) {
-                                            store.removeBlacklist(content.authorName)
-                                        } else {
-                                            store.addOrUpdateBlacklist(
-                                                username = content.authorName,
-                                                remark = "",
-                                                userId = content.authorUid?.toString(),
-                                            )
+                                    },
+                                )
+                            }
+                            if (relations.settings.showBlockButton) {
+                                val isBlacklisted = relations.blacklist.containsKey(content.authorName)
+                                add(
+                                    Triple(
+                                        PlazaIcons.VisibilityOff,
+                                        stringResource(
+                                            if (isBlacklisted) Res.string.duo_nav_blacklist_remove else Res.string.duo_nav_blacklist_add,
+                                        ),
+                                    ) {
+                                        sheetScope.launch {
+                                            if (isBlacklisted) {
+                                                store.removeBlacklist(content.authorName)
+                                            } else {
+                                                store.addOrUpdateBlacklist(
+                                                    username = content.authorName,
+                                                    remark = "",
+                                                    userId = content.authorUid?.toString(),
+                                                )
+                                            }
                                         }
-                                    }
-                                },
-                            )
+                                    },
+                                )
+                            }
                         }
                     }
                 }

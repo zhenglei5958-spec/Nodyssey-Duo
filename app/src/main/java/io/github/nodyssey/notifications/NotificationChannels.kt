@@ -44,8 +44,18 @@ object NotificationChannels {
             NotificationTab.MESSAGES -> MESSAGES
         }
 
+    private const val PREFS_NAME = "notification_channels_state"
+    private const val KEY_STAMP = "stamp"
+    private const val SCHEMA_VERSION = 1
+
     fun ensure(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        val localeTags = context.resources.configuration.locales.toLanguageTags()
+        val stamp = "v$SCHEMA_VERSION:$localeTags"
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs.getString(KEY_STAMP, null) == stamp && manager.getNotificationChannel(TRACKED_THREADS) != null) {
+            return
+        }
         manager.createNotificationChannels(
             listOf(
                 channel(context, INTERACTIONS, R.string.notifications_interactions),
@@ -58,6 +68,7 @@ object NotificationChannels {
         )
         RETIRED_CHANNELS.forEach(manager::deleteNotificationChannel)
         manager.cancel(RETIRED_MESSAGES_ID)
+        prefs.edit().putString(KEY_STAMP, stamp).apply()
     }
 
     private fun channel(

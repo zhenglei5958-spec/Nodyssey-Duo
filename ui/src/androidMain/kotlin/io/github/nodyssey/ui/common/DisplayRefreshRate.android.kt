@@ -1,10 +1,12 @@
 package io.github.nodyssey.ui.common
 
 import android.hardware.display.DisplayManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.Display
 import android.view.View
+import android.view.ViewTreeObserver
 import android.view.Window
 import androidx.activity.compose.LocalActivity
 import androidx.compose.runtime.Composable
@@ -32,12 +34,15 @@ internal actual fun rememberDisplayRefreshRates(): Set<Int>? {
 internal actual fun ApplyDisplayRefreshRate(hertz: Int) {
     val window = LocalActivity.current?.window ?: return
     val view = LocalView.current
+    val preference = remember(window) { WindowRefreshRateOverride(window) }
+    DisposableEffect(window) {
+        onDispose { preference.restore() }
+    }
     DisposableEffect(window, view, hertz) {
-        val preference = WindowRefreshRateOverride(window)
         if (hertz < 0) {
             // Negative sentinel (e-ink mode) clears any high-refresh vote set during startup.
             preference.release()
-            return@DisposableEffect onDispose { preference.restore() }
+            return@DisposableEffect onDispose {}
         }
         val stop = observeDisplayChanges(view) {
             val display = view.display
@@ -49,10 +54,7 @@ internal actual fun ApplyDisplayRefreshRate(hertz: Int) {
             }
             preference.apply(mode?.hertz ?: 0f, mode?.modeId ?: 0)
         }
-        onDispose {
-            stop()
-            preference.restore()
-        }
+        onDispose { stop() }
     }
 }
 
@@ -67,14 +69,30 @@ private fun supportedRefreshRates(display: Display?): Set<Int> {
 private fun Display.refreshModes(): List<RefreshRateMode> =
     supportedModes.map { RefreshRateMode(it.physicalWidth, it.physicalHeight, it.refreshRate) }
 
-private fun Display.modeSpecs(): List<RefreshRateMode> =
-    supportedModes.map { RefreshRateMode(it.physicalWidth, it.physicalHeight, it.refreshRate, it.modeId) }
+private fun Display.modeSpecs(): List<RefreshRateMode> {
+    val current = mode
+    val seamlessRates = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) current?.alternativeRefreshRates else null
+    return supportedModes.map { candidate ->
+        val isSeamless =
+            current != null &&
+                (candidate.modeId == current.modeId ||
+                    (seamlessRates != null && seamlessRates.any { abs(it - candidate.refreshRate) < 0.05f }))
+        RefreshRateMode(
+            width = candidate.physicalWidth,
+            height = candidate.physicalHeight,
+            hertz = candidate.refreshRate,
+            modeId = candidate.modeId,
+            seamless = isSeamless,
+        )
+    }
+}
 
 internal data class RefreshRateMode(
     val width: Int,
     val height: Int,
     val hertz: Float,
     val modeId: Int = 0,
+    val seamless: Boolean = false,
 )
 
 /** Highest valid refresh rate reported at the current physical resolution (for HyperOS auto-max). */
@@ -96,11 +114,26 @@ private fun selectRefreshRateMode(
     return if (hertz < 0) {
         null
     } else if (hertz == 0) {
-        candidates.maxByOrNull { it.hertz }
+        candidates.maxWithOrNull { a, b ->
+            val diff = a.hertz - b.hertz
+            when {
+                abs(diff) >= 0.05f -> diff.compareTo(0f)
+                a.seamless != b.seamless -> if (a.seamless) 1 else -1
+                else -> a.hertz.compareTo(b.hertz)
+            }
+        }
     } else {
         candidates
-            .minByOrNull { abs(it.hertz - hertz) }
-            ?.takeIf { abs(it.hertz - hertz) < 1f }
+            .filter { abs(it.hertz - hertz) < 1f }
+            .minWithOrNull { a, b ->
+                val errA = abs(a.hertz - hertz)
+                val errB = abs(b.hertz - hertz)
+                when {
+                    abs(errA - errB) >= 0.05f -> errA.compareTo(errB)
+                    a.seamless != b.seamless -> if (a.seamless) -1 else 1
+                    else -> errA.compareTo(errB)
+                }
+            }
     }
 }
 
@@ -134,26 +167,53 @@ internal class WindowRefreshRateOverride(private val window: Window) {
     fun restore() = apply(0f)
 }
 
-/** Re-evaluate when the view attaches or its display changes; no per-frame polling or invalidation. */
+/** Re-evaluate when the view attaches, regains focus, or its own display changes; zero per-frame polling. */
 private fun observeDisplayChanges(view: View, update: () -> Unit): () -> Unit {
     val manager = view.context.getSystemService(DisplayManager::class.java)
     var active = true
     val refresh = { if (active) update() }
     val listener = object : DisplayManager.DisplayListener {
-        override fun onDisplayAdded(displayId: Int) = refresh()
-        override fun onDisplayRemoved(displayId: Int) = refresh()
-        override fun onDisplayChanged(displayId: Int) = refresh()
+        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) = Unit
+        override fun onDisplayChanged(displayId: Int) {
+            val currentId = view.display?.displayId
+            if (currentId == null || displayId == currentId) refresh()
+        }
+    }
+    val focusListener = ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
+        if (hasFocus) refresh()
+    }
+    var focusAttached = false
+    val attachFocus = {
+        if (!focusAttached && view.isAttachedToWindow && view.viewTreeObserver.isAlive) {
+            view.viewTreeObserver.addOnWindowFocusChangeListener(focusListener)
+            focusAttached = true
+        }
+    }
+    val detachFocus = {
+        if (focusAttached && view.viewTreeObserver.isAlive) {
+            view.viewTreeObserver.removeOnWindowFocusChangeListener(focusListener)
+        }
+        focusAttached = false
     }
     val attachListener = object : View.OnAttachStateChangeListener {
-        override fun onViewAttachedToWindow(v: View) = refresh()
-        override fun onViewDetachedFromWindow(v: View) = Unit
+        override fun onViewAttachedToWindow(v: View) {
+            attachFocus()
+            refresh()
+        }
+
+        override fun onViewDetachedFromWindow(v: View) {
+            detachFocus()
+        }
     }
-    manager.registerDisplayListener(listener, Handler(Looper.getMainLooper()))
+    manager?.registerDisplayListener(listener, Handler(Looper.getMainLooper()))
     view.addOnAttachStateChangeListener(attachListener)
+    attachFocus()
     refresh()
     return {
         active = false
+        detachFocus()
         view.removeOnAttachStateChangeListener(attachListener)
-        manager.unregisterDisplayListener(listener)
+        manager?.unregisterDisplayListener(listener)
     }
 }

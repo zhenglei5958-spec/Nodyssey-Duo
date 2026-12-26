@@ -1,6 +1,8 @@
 package io.github.nodyssey.di
 
 import android.content.Context
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.core.app.NotificationManagerCompat
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -145,11 +147,13 @@ import io.github.nodyssey.data.update.DefaultAppUpdateRepository
 import io.github.nodyssey.duo.AndroidUserscriptBackend
 import io.github.nodyssey.duo.gaps.DuoAccountMetricsInput
 import io.github.nodyssey.duo.gaps.DuoAccountScorer
+import io.github.nodyssey.duo.gaps.DuoBlacklistMode
 import io.github.nodyssey.duo.gaps.DuoBlockListSync
 import io.github.nodyssey.duo.gaps.DuoGapsStore
 import io.github.nodyssey.duo.gaps.DuoHttpFetcher
 import io.github.nodyssey.duo.gaps.DuoHttpResult
 import io.github.nodyssey.duo.gaps.DuoKeyValueStore
+import io.github.nodyssey.duo.gaps.DuoRuleScope
 import io.github.nodyssey.duo.gaps.DuoRulingsRepository
 import io.github.nodyssey.duo.hot.DuoHotFeedRepository
 import io.github.nodyssey.model.FeedSort
@@ -1104,7 +1108,7 @@ class DefaultAppContainer(
                 profileRepository,
                 offlineLibrary,
                 settingsRepository,
-                clearMail = mailRepository::disconnect,
+                clearMail = { mailRepository.disconnect() },
             ),
             currentProfile = { profileRepository.profile(refresh = it) },
             stopPlatformRequests = {
@@ -1206,25 +1210,68 @@ class DefaultAppContainer(
     @Volatile
     private var duoGapsStoreCreated = false
 
+    private val gmBaseHttpClient: OkHttpClient by lazy {
+        OkHttpClient
+            .Builder()
+            .connectionPool(connectionPool)
+            .dns(appDns)
+            .proxySelector(AppProxySelector(liveProxyConfig, ProxyClientKind.FORUM))
+            .proxyAuthenticator(AppProxyAuthenticator(liveProxyConfig))
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS)
+            .addInterceptor(
+                BrowserHeadersInterceptor(userAgent = userAgent.value, acceptLanguage = acceptLanguage),
+            ).build().let(::ownClient)
+    }
+
     override val userscriptBackend: AndroidUserscriptBackend by lazy {
         userscriptBackendCreated = true
         AndroidUserscriptBackend(
             context = appContext,
-            baseHttpClient = okHttpClient,
-            thirdPartyHttpClient = imageContentClient,
+            baseHttpClientProvider = { gmBaseHttpClient },
+            thirdPartyHttpClientProvider = { imageHostClient },
             appScope = appScope,
         )
     }
 
-    override val userscriptBrowserHost: UserscriptBrowserHost
-        get() = userscriptBackend.browserHost
+    override val userscriptBrowserHost: UserscriptBrowserHost =
+        object : UserscriptBrowserHost {
+            @Composable
+            override fun BrowserContent(
+                initialUrl: String,
+                siteOrigin: String,
+                onOpenExternal: (String) -> Unit,
+                onOpenManager: () -> Unit,
+                onClose: () -> Unit,
+                modifier: Modifier,
+            ) {
+                userscriptBackend.browserHost.BrowserContent(
+                    initialUrl = initialUrl,
+                    siteOrigin = siteOrigin,
+                    onOpenExternal = onOpenExternal,
+                    onOpenManager = onOpenManager,
+                    onClose = onClose,
+                    modifier = modifier,
+                )
+            }
+        }
 
     override val duoRulingsRepository: DuoRulingsRepository by lazy {
+        val defaultTimeoutMs = DuoRulingsRepository.DEFAULT_TIMEOUT_MS.toLong().coerceAtLeast(1_000L)
+        val defaultClient = imageHostClient.newBuilder()
+            .callTimeout(defaultTimeoutMs, TimeUnit.MILLISECONDS)
+            .build()
         val fetcher = DuoHttpFetcher { url, timeoutMs ->
             withContext(dispatchers.io) {
-                val client = imageContentClient.newBuilder()
-                    .callTimeout(timeoutMs.toLong().coerceAtLeast(1_000L), TimeUnit.MILLISECONDS)
-                    .build()
+                val resolvedTimeoutMs = timeoutMs.toLong().coerceAtLeast(1_000L)
+                val client = if (resolvedTimeoutMs == defaultTimeoutMs) {
+                    defaultClient
+                } else {
+                    defaultClient.newBuilder()
+                        .callTimeout(resolvedTimeoutMs, TimeUnit.MILLISECONDS)
+                        .build()
+                }
                 val request = Request.Builder().url(url).get().build()
                 try {
                     client.newCall(request).execute().use { response ->
@@ -1293,6 +1340,28 @@ class DefaultAppContainer(
                 }
             },
             clock = clock,
+            shouldHidePost = { summary ->
+                if (summary.isBlocked) {
+                    true
+                } else if (!duoGapsStoreCreated) {
+                    false
+                } else {
+                    val store = duoGapsStore
+                    val relations = store.relations.value
+                    val author = summary.authorName
+                    val isFriend = relations.settings.friendsEnabled && relations.friends.containsKey(author)
+                    val isOfficialBlocked =
+                        relations.settings.blacklistEnabled &&
+                            relations.blacklist[author]?.mode == DuoBlacklistMode.OFFICIAL
+                    isOfficialBlocked ||
+                        (store.keywordFilterEnabled.value &&
+                            store.compiledRules.value.shouldHide(
+                                text = summary.title,
+                                scope = DuoRuleScope.POST_LIST_TITLE,
+                                isFriend = isFriend,
+                            ))
+                }
+            },
         )
     }
 

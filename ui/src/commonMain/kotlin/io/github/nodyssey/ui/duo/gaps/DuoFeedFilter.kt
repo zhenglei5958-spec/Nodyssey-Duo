@@ -116,7 +116,7 @@ fun DuoKeywordFoldBar(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val label = matchedPatterns.distinct().joinToString(", ")
+    val label = remember(matchedPatterns) { matchedPatterns.distinct().joinToString(", ") }
     DuoFoldBar(
         reasonText = stringResource(Res.string.duo_gap_fold_keyword, label),
         expanded = expanded,
@@ -197,7 +197,7 @@ fun DuoFriendBadge(
     remark: String = "",
     highlightHex: String? = null,
 ) {
-    val accent = parseHexColorOrNull(highlightHex) ?: Color(0xFFE08A1E)
+    val accent = remember(highlightHex) { parseHexColorOrNull(highlightHex) ?: Color(0xFFE08A1E) }
     val label = if (remark.isNotBlank()) {
         "${stringResource(Res.string.duo_gap_badge_friend)} · $remark"
     } else {

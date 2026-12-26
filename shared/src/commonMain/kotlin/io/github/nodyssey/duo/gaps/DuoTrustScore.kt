@@ -83,14 +83,22 @@ data class DuoLevelPalette(
     val endColorHex: Long,
 ) {
     companion object {
+        private val LEVEL_0 = DuoLevelPalette(0xFF90A4AE, 0xFF607D8B)
+        private val LEVEL_1 = DuoLevelPalette(0xFFE53935, 0xFFB71C1C)
+        private val LEVEL_2 = DuoLevelPalette(0xFFFD9346, 0xFFFD512C)
+        private val LEVEL_3 = DuoLevelPalette(0xFF12EB92, 0xFF0BA360)
+        private val LEVEL_4 = DuoLevelPalette(0xFF47ABFF, 0xFF1860FF)
+        private val LEVEL_5 = DuoLevelPalette(0xFFFFD700, 0xFFFF8C00)
+        private val LEVEL_6_PLUS = DuoLevelPalette(0xFFDB24FF, 0xFF2524FF)
+
         fun forLevel(level: Int?): DuoLevelPalette = when {
-            level == null || level <= 0 -> DuoLevelPalette(0xFF90A4AE, 0xFF607D8B)
-            level == 1 -> DuoLevelPalette(0xFFE53935, 0xFFB71C1C)
-            level == 2 -> DuoLevelPalette(0xFFFD9346, 0xFFFD512C)
-            level == 3 -> DuoLevelPalette(0xFF12EB92, 0xFF0BA360)
-            level == 4 -> DuoLevelPalette(0xFF47ABFF, 0xFF1860FF)
-            level == 5 -> DuoLevelPalette(0xFFFFD700, 0xFFFF8C00)
-            else -> DuoLevelPalette(0xFFDB24FF, 0xFF2524FF)
+            level == null || level <= 0 -> LEVEL_0
+            level == 1 -> LEVEL_1
+            level == 2 -> LEVEL_2
+            level == 3 -> LEVEL_3
+            level == 4 -> LEVEL_4
+            level == 5 -> LEVEL_5
+            else -> LEVEL_6_PLUS
         }
     }
 }
@@ -259,11 +267,19 @@ object DuoAccountScorer {
             .coerceIn(0.0, MAX_SCORE.toDouble())
             .roundToInt()
 
-        val warnings = buildList {
-            if (dailyLegs > 50.0) add(DuoScoreWarning.HIGH_DAILY_LEGS)
-            if (dailyComments < 1.0) add(DuoScoreWarning.LOW_ACTIVITY)
-            if (comboBase + newAccountExtra > 0) add(DuoScoreWarning.COMBO_BURST)
-        }
+        val highLegs = dailyLegs > 50.0
+        val lowActivity = dailyComments < 1.0
+        val comboBurst = comboBase + newAccountExtra > 0
+        val warnings =
+            if (!highLegs && !lowActivity && !comboBurst) {
+                emptyList()
+            } else {
+                buildList {
+                    if (highLegs) add(DuoScoreWarning.HIGH_DAILY_LEGS)
+                    if (lowActivity) add(DuoScoreWarning.LOW_ACTIVITY)
+                    if (comboBurst) add(DuoScoreWarning.COMBO_BURST)
+                }
+            }
 
         return DuoAccountAssessment(
             combinedScore = combined,
@@ -351,12 +367,26 @@ object DuoAccountScorer {
                 numeric.toLong()
             }
         }
-        runCatching { Instant.parse(text).toEpochMilliseconds() }.getOrNull()?.let { return it }
-        runCatching { LocalDate.parse(text).atStartOfDayIn(TimeZone.UTC).toEpochMilliseconds() }
-            .getOrNull()
-            ?.let { return it }
+        if (text.length == 10 && text[4] == '-' && text[7] == '-') {
+            runCatching { LocalDate.parse(text).atStartOfDayIn(TimeZone.UTC).toEpochMilliseconds() }
+                .getOrNull()
+                ?.let { return it }
+        }
+        val last = text[text.lastIndex]
+        val hasZone =
+            last == 'Z' ||
+                last == 'z' ||
+                (text.indexOf('T') > 0 && text.length > 11 && ('+' in text.substring(10) || '-' in text.substring(11)))
+        if (hasZone) {
+            runCatching { Instant.parse(text).toEpochMilliseconds() }.getOrNull()?.let { return it }
+        }
+        if (text.length == 10) {
+            runCatching { LocalDate.parse(text).atStartOfDayIn(TimeZone.UTC).toEpochMilliseconds() }
+                .getOrNull()
+                ?.let { return it }
+        }
         return runCatching {
-            LocalDateTime.parse(text.replace(' ', 'T')).toInstant(TimeZone.UTC).toEpochMilliseconds()
+            LocalDateTime.parse(if (' ' in text) text.replace(' ', 'T') else text).toInstant(TimeZone.UTC).toEpochMilliseconds()
         }.getOrNull()
     }
 

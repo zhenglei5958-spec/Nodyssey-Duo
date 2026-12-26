@@ -81,6 +81,8 @@ data class UserSpaceUiState(
     /** A refused follow, held until the screen has shown it once. */
     val followFailure: FollowFailure? = null,
     val selectedTab: SpaceTab = SpaceTab.GENERAL,
+    val createdAt: String? = null,
+    val starCount: Int? = null,
 ) {
     /** Others have no 收藏 tab: the site publishes nobody else's collections. */
     val tabs: List<SpaceTab>
@@ -228,6 +230,8 @@ class UserSpaceViewModel(
             chickenCount = profile.chickenCount,
             topicCount = profile.topicCount,
             commentCount = profile.commentCount,
+            createdAt = profile.createdAt,
+            starCount = profile.starCount,
             // A refresh that lands while a follow is in flight must not undo the optimistic flip: the
             // payload it carries was fetched before the write and is already stale.
             followed = if (followPending) followed else profile.followed,

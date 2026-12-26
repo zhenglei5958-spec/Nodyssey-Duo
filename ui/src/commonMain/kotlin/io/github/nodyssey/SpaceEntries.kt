@@ -82,14 +82,15 @@ internal fun EntryProviderScope<NavKey>.spaceEntries(nav: StackEntryScope) = wit
                         username = spaceState.name,
                         isSelf = spaceState.isSelf,
                         fallbackMetrics = DuoAccountMetricsInput(
+                            joinedDateRaw = spaceState.createdAt,
                             daysFallback = spaceState.joinedDays?.toDouble(),
                             level = spaceState.level,
                             legs = spaceState.chickenCount,
-                            stars = null,
+                            stars = spaceState.starCount,
                             posts = spaceState.topicCount,
                             comments = spaceState.commentCount,
                         ),
-                        scoreFetcher = container.duoScoreFetcher,
+                        scoreFetcher = if (spaceState.starCount != null) null else container.duoScoreFetcher,
                         rulingsRepository = container.duoRulingsRepository,
                         gapsStore = container.duoGapsStore,
                     )

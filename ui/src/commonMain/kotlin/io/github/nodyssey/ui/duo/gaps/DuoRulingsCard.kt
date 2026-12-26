@@ -2,7 +2,6 @@ package io.github.nodyssey.ui.duo.gaps
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
@@ -60,9 +59,9 @@ import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaSpinner
 import io.github.plaza.designsys.component.TonalTag
-import io.github.plaza.designsys.theme.LocalEinkMode
 import io.github.plaza.designsys.theme.LocalPlazaDarkTheme
 import io.github.plaza.designsys.theme.Spacing
+import io.github.plaza.designsys.theme.isLiquidMotionReduced
 import org.jetbrains.compose.resources.stringResource
 
 private sealed interface RulingsCardState {
@@ -87,7 +86,7 @@ fun DuoRulingsCard(
     var state by remember(username) { mutableStateOf<RulingsCardState>(RulingsCardState.Loading) }
     var reloadKey by remember(username) { mutableIntStateOf(0) }
     val darkTheme = LocalPlazaDarkTheme.current
-    val eink = LocalEinkMode.current
+    val eink = isLiquidMotionReduced()
     val sizeSpec = if (eink) snap<IntSize>() else spring<IntSize>(dampingRatio = 0.92f, stiffness = 560f)
 
     LaunchedEffect(username, repository, reloadKey, autoLoad) {
@@ -100,7 +99,7 @@ fun DuoRulingsCard(
         }
     }
 
-    LayerCard(modifier = modifier.animateContentSize(animationSpec = sizeSpec)) {
+    LayerCard(modifier = modifier) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -137,7 +136,7 @@ fun DuoRulingsCard(
             targetState = state,
             transitionSpec = {
                 val fadeSpec = if (eink) snap<Float>() else spring<Float>(dampingRatio = 0.92f, stiffness = 560f)
-                (fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec)).using(SizeTransform(clip = false) { _, _ -> sizeSpec })
+                (fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec)).using(SizeTransform(clip = true) { _, _ -> sizeSpec })
             },
             label = "duo-rulings-state",
         ) { current ->

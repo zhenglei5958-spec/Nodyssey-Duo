@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.stringResource
+import kotlin.math.abs
 
 class MainActivity : ComponentActivity() {
     /*
@@ -83,8 +84,9 @@ class MainActivity : ComponentActivity() {
         launchRequest =
             launchRequestOf(intent, isRecreation = savedInstanceState != null, contentResolver, packageName)
         val initialSettings = readSettingsForFirstFrame(container.settingsRepository)
-        if (initialSettings?.einkMode != true && (initialSettings?.displayRefreshRate ?: 0) == 0) {
-            applyInitialHighRefreshRate()
+        val initialRefreshRate = initialSettings?.displayRefreshRate ?: 0
+        if (initialSettings?.einkMode != true && initialRefreshRate >= 0) {
+            applyInitialHighRefreshRate(initialRefreshRate)
         }
 
         setContent {
@@ -133,23 +135,30 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Votes for the highest refresh rate at the current physical resolution before the first frame,
-     * preventing OEM skins from locking sideloaded package IDs to 60 Hz during startup.
+     * Votes for the user's chosen (or highest available) refresh rate at the current physical
+     * resolution before the first frame, preventing OEM skins from locking sideloaded package IDs
+     * to 60 Hz during startup.
      */
     @Suppress("DEPRECATION")
-    private fun applyInitialHighRefreshRate() {
+    private fun applyInitialHighRefreshRate(targetHertz: Int = 0) {
         val currentDisplay =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display else windowManager.defaultDisplay
         val currentMode = currentDisplay?.mode ?: return
+        val candidates =
+            currentDisplay.supportedModes.filter {
+                it.physicalWidth == currentMode.physicalWidth &&
+                    it.physicalHeight == currentMode.physicalHeight &&
+                    it.refreshRate.isFinite() &&
+                    it.refreshRate > 0f
+            }
         val bestMode =
-            currentDisplay.supportedModes
-                .filter {
-                    it.physicalWidth == currentMode.physicalWidth &&
-                        it.physicalHeight == currentMode.physicalHeight &&
-                        it.refreshRate.isFinite() &&
-                        it.refreshRate > 0f
-                }.maxByOrNull { it.refreshRate }
-                ?: return
+            if (targetHertz <= 0) {
+                candidates.maxByOrNull { it.refreshRate }
+            } else {
+                candidates
+                    .minByOrNull { abs(it.refreshRate - targetHertz) }
+                    ?.takeIf { abs(it.refreshRate - targetHertz) < 1f }
+            } ?: return
         val attributes = window.attributes
         if (attributes.preferredRefreshRate != bestMode.refreshRate ||
             attributes.preferredDisplayModeId != bestMode.modeId

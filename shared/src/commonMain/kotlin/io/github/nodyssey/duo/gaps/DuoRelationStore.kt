@@ -139,15 +139,19 @@ class DuoRelationStore(
             )
             current.copy(
                 friends = current.friends + (exactName to entry),
-                blacklist = current.blacklist - exactName,
+                blacklist = if (exactName in current.blacklist) current.blacklist - exactName else current.blacklist,
             )
         }
     }
 
-    fun removeFriend(username: String) {
+    fun removeFriend(username: String): Boolean {
+        var removed = false
         _snapshot.update { current ->
+            if (username !in current.friends) return@update current
+            removed = true
             current.copy(friends = current.friends - username)
         }
+        return removed
     }
 
     suspend fun addOrUpdateBlacklist(
@@ -169,7 +173,7 @@ class DuoRelationStore(
             )
             current.copy(
                 blacklist = current.blacklist + (exactName to entry),
-                friends = current.friends - exactName,
+                friends = if (exactName in current.friends) current.friends - exactName else current.friends,
             )
         }
         return if (mode == DuoBlacklistMode.OFFICIAL) {
@@ -202,7 +206,8 @@ class DuoRelationStore(
     suspend fun removeBlacklist(username: String): Result<Unit> {
         var removedUserId: String? = null
         _snapshot.update { current ->
-            removedUserId = current.blacklist[username]?.userId
+            val existing = current.blacklist[username] ?: return@update current
+            removedUserId = existing.userId
             current.copy(blacklist = current.blacklist - username)
         }
         val uid = removedUserId?.trim()?.takeIf { it.isNotEmpty() }
@@ -215,18 +220,19 @@ class DuoRelationStore(
 
     fun updateSettings(transform: (DuoRelationSettings) -> DuoRelationSettings) {
         _snapshot.update { current ->
-            current.copy(settings = transform(current.settings))
+            val updated = transform(current.settings)
+            if (updated == current.settings) current else current.copy(settings = updated)
         }
     }
 
     fun searchFriends(query: String): List<Pair<String, DuoFriendEntry>> {
-        val needle = query.trim().lowercase()
+        val needle = query.trim()
         return _snapshot.value.friends.entries
             .asSequence()
             .filter { (name, entry) ->
                 needle.isEmpty() ||
-                    name.lowercase().contains(needle) ||
-                    entry.remark.lowercase().contains(needle)
+                    name.contains(needle, ignoreCase = true) ||
+                    entry.remark.contains(needle, ignoreCase = true)
             }
             .sortedByDescending { it.value.time }
             .map { it.key to it.value }
@@ -234,13 +240,13 @@ class DuoRelationStore(
     }
 
     fun searchBlacklist(query: String): List<Pair<String, DuoBlacklistEntry>> {
-        val needle = query.trim().lowercase()
+        val needle = query.trim()
         return _snapshot.value.blacklist.entries
             .asSequence()
             .filter { (name, entry) ->
                 needle.isEmpty() ||
-                    name.lowercase().contains(needle) ||
-                    entry.remark.lowercase().contains(needle)
+                    name.contains(needle, ignoreCase = true) ||
+                    entry.remark.contains(needle, ignoreCase = true)
             }
             .sortedByDescending { it.value.time }
             .map { it.key to it.value }
@@ -264,17 +270,38 @@ class DuoRelationStore(
         val importedCount = parsed.friends.size + parsed.blacklist.size
         _snapshot.update { current ->
             if (merge) {
-                val mergedBlacklist = (current.blacklist - parsed.friends.keys) + parsed.blacklist
-                val mergedFriends = (current.friends - parsed.blacklist.keys) + parsed.friends
+                val mergedBlacklist = buildMap(current.blacklist.size + parsed.blacklist.size) {
+                    for ((k, v) in current.blacklist) {
+                        if (k !in parsed.friends) put(k, v)
+                    }
+                    putAll(parsed.blacklist)
+                }
                 // Blacklist wins consistently if a username appears in both imported maps.
-                val cleanedFriends = mergedFriends - mergedBlacklist.keys
+                val cleanedFriends = buildMap(current.friends.size + parsed.friends.size) {
+                    for ((k, v) in current.friends) {
+                        if (k !in mergedBlacklist) put(k, v)
+                    }
+                    for ((k, v) in parsed.friends) {
+                        if (k !in mergedBlacklist) put(k, v)
+                    }
+                }
                 current.copy(
                     friends = cleanedFriends,
                     blacklist = mergedBlacklist,
                     settings = if (decoded.hasSettings) parsed.settings else current.settings,
                 )
             } else {
-                parsed.copy(friends = parsed.friends - parsed.blacklist.keys)
+                val cleaned =
+                    if (parsed.blacklist.isEmpty()) {
+                        parsed.friends
+                    } else {
+                        buildMap(parsed.friends.size) {
+                            for ((k, v) in parsed.friends) {
+                                if (k !in parsed.blacklist) put(k, v)
+                            }
+                        }
+                    }
+                parsed.copy(friends = cleaned)
             }
         }
         importedCount

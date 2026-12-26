@@ -14,6 +14,7 @@ import androidx.navigation3.runtime.EntryProviderScope
 import androidx.navigation3.runtime.NavKey
 import io.github.nodyssey.core.NodeSeekSite
 import io.github.nodyssey.data.FeedPost
+import io.github.nodyssey.model.PostSummary
 import io.github.nodyssey.ui.common.LocalIosPad
 import io.github.nodyssey.ui.common.THREAD_ORIGIN_FEED
 import io.github.nodyssey.ui.common.searchOrigin
@@ -33,6 +34,7 @@ import io.github.nodyssey.ui.search.SearchRoute
 import io.github.nodyssey.ui.search.SearchViewModel
 import io.github.nodyssey.ui.settings.UpdateReminderViewModel
 import io.github.plaza.designsys.theme.LocalOneHandModeAvailable
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -49,15 +51,30 @@ internal fun EntryProviderScope<NavKey>.tabRootEntries(nav: StackEntryScope) = w
             viewModel(factory = PostListViewModel.factory(container))
         val selectedPostId =
             if (isListDetailExpanded()) (backStack.detailBeside(key) as? PostDetailKey)?.postId else null
-        var duoMyRank by remember { mutableStateOf<Int?>(null) }
         val profileSignedIn by container.sessionRepository.state.collectAsStateWithLifecycle()
-        LaunchedEffect(profileSignedIn.isSignedIn) {
-            duoMyRank = if (profileSignedIn.isSignedIn) {
-                runCatching { container.profileRepository.profile().rank }.getOrNull()
+        val persistedProfile by remember(profileSignedIn.isSignedIn, profileSignedIn.fingerprint) {
+            if (profileSignedIn.isSignedIn) {
+                container.profileRepository.observeProfile(profileSignedIn.fingerprint)
             } else {
-                null
+                flowOf(null)
+            }
+        }.collectAsStateWithLifecycle(initialValue = null)
+        var fetchedRank by remember(profileSignedIn.fingerprint) { mutableStateOf<Int?>(null) }
+        LaunchedEffect(profileSignedIn.isSignedIn, profileSignedIn.fingerprint, persistedProfile?.rank) {
+            if (!profileSignedIn.isSignedIn) {
+                fetchedRank = null
+            } else if (persistedProfile == null && fetchedRank == null) {
+                fetchedRank = runCatching { container.profileRepository.profile().rank }.getOrNull()
             }
         }
+        // Signed-out readers have rank 0; signed-in readers keep locked threads visible until their
+        // persisted/fetched rank resolves so offline or cold-start frames never flash-hide Lv1+ rows.
+        val duoMyRank =
+            if (!profileSignedIn.isSignedIn) {
+                0
+            } else {
+                persistedProfile?.rank ?: fetchedRank ?: Int.MAX_VALUE
+            }
         CompositionLocalProvider(LocalSelectedPostId provides selectedPostId) {
             PostListRoute(
                 viewModel = viewModel,
@@ -95,10 +112,13 @@ internal fun EntryProviderScope<NavKey>.tabRootEntries(nav: StackEntryScope) = w
                 duoGapsStore = container.duoGapsStore,
                 duoMyRank = duoMyRank,
                 duoHotFeedRepository = container.duoHotFeedRepository,
-                onOpenHotPost = { postId ->
+                onOpenHotPost = { summary ->
                     backStack.openFromList(
                         key,
-                        PostDetailKey(postId),
+                        PostDetailKey(
+                            summary.postId,
+                            preview = summary.toThreadPreview(origin = ""),
+                        ),
                         isListDetailExpanded(),
                     )
                 },
@@ -272,13 +292,16 @@ internal fun EntryProviderScope<NavKey>.tabRootEntries(nav: StackEntryScope) = w
 
 /** The facts both the row and the loading thread header already know. */
 private fun FeedPost.threadPreview(origin: String): ThreadPreview =
+    summary.toThreadPreview(origin)
+
+private fun PostSummary.toThreadPreview(origin: String): ThreadPreview =
     ThreadPreview(
-        title = summary.title,
-        authorName = summary.authorName,
-        avatarUrl = summary.avatarUrl,
-        categoryTitle = summary.categoryTitle,
-        categorySlug = summary.categorySlug,
-        isAwarded = summary.isAwarded,
-        replyCount = summary.commentCount,
+        title = title,
+        authorName = authorName,
+        avatarUrl = avatarUrl,
+        categoryTitle = categoryTitle,
+        categorySlug = categorySlug,
+        isAwarded = isAwarded,
+        replyCount = commentCount,
         origin = origin,
     )

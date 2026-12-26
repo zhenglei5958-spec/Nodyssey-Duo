@@ -6,6 +6,7 @@ import io.github.nodyssey.model.PostSummary
 import io.github.plaza.core.AppClock
 import io.github.plaza.core.TimeFormat
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -48,7 +49,6 @@ data class DuoHotCandidate(
     companion object {
         private const val MILLIS_PER_HOUR = 3_600_000.0
         private val SHANGHAI_ZONE = TimeZone.of("Asia/Shanghai")
-        private val ZH_JUST_NOW = Regex("""^刚刚$""")
         private val ZH_AGE = Regex("""(\d+)\s*(秒|分钟|小时|天|周|个月|年)前""")
 
         fun fromSummary(
@@ -74,24 +74,26 @@ data class DuoHotCandidate(
             TimeFormat.parseTimestamp(lastActiveTitle, zone)?.let { return it }
             val text = lastActiveText?.trim().orEmpty()
             if (text.isEmpty()) return null
+            if (text == "刚刚") return nowMillis
+            if (text.endsWith("前")) {
+                ZH_AGE.find(text)?.let { match ->
+                    val amount = match.groupValues[1].toLongOrNull() ?: return@let
+                    val unitMs = when (match.groupValues[2]) {
+                        "秒" -> 1_000L
+                        "分钟" -> 60_000L
+                        "小时" -> 3_600_000L
+                        "天" -> 86_400_000L
+                        "周" -> 7L * 86_400_000L
+                        "个月" -> 30L * 86_400_000L
+                        "年" -> 365L * 86_400_000L
+                        else -> return@let
+                    }
+                    return (nowMillis - amount * unitMs).coerceAtLeast(0L)
+                }
+            }
             TimeFormat.siteAge(text)?.let { age ->
                 val millis = age.amount.toLong() * unitMillis(age.unit)
                 return (nowMillis - millis).coerceAtLeast(0L)
-            }
-            if (ZH_JUST_NOW.matches(text)) return nowMillis
-            ZH_AGE.find(text)?.let { match ->
-                val amount = match.groupValues[1].toLongOrNull() ?: return@let
-                val unitMs = when (match.groupValues[2]) {
-                    "秒" -> 1_000L
-                    "分钟" -> 60_000L
-                    "小时" -> 3_600_000L
-                    "天" -> 86_400_000L
-                    "周" -> 7L * 86_400_000L
-                    "个月" -> 30L * 86_400_000L
-                    "年" -> 365L * 86_400_000L
-                    else -> return@let
-                }
-                return (nowMillis - amount * unitMs).coerceAtLeast(0L)
             }
             return TimeFormat.parseTimestamp(text, zone)
         }
@@ -191,13 +193,16 @@ class DuoHotFeedRepository(
 
             is PoolFetchResult.Loaded -> {
                 val nowMillis = clock.nowMillis()
-                val ranked = rankCandidates(
-                    candidates = pool.cache.candidates,
-                    window = window,
-                    nowMillis = nowMillis,
-                    maxItems = maxItems,
-                    shouldHidePost = shouldHidePost,
-                )
+                val ranked = withContext(Dispatchers.Default) {
+                    rankCandidates(
+                        candidates = pool.cache.candidates,
+                        window = window,
+                        nowMillis = nowMillis,
+                        maxItems = maxItems,
+                        shouldHidePost = shouldHidePost,
+                        alreadyDeduped = true,
+                    )
+                }
                 DuoHotResult.Success(
                     window = window,
                     items = ranked,
@@ -289,8 +294,8 @@ class DuoHotFeedRepository(
 
     private suspend fun fetchRemoteAndMerge(): PoolFetchResult {
         val pageCount = pagesToFetch.coerceAtLeast(1)
-        val outcomes = coroutineScope {
-            (1..pageCount).map { page ->
+        val (outcomes, localCached) = coroutineScope {
+            val remoteDeferred = (1..pageCount).map { page ->
                 async {
                     try {
                         pageFetcher.fetchPage(page)
@@ -300,7 +305,17 @@ class DuoHotFeedRepository(
                         Result.failure(error)
                     }
                 }
-            }.awaitAll()
+            }
+            val localDeferred = async {
+                try {
+                    cachedCandidates?.invoke().orEmpty()
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+            }
+            remoteDeferred.awaitAll() to localDeferred.await()
         }
 
         val remoteCandidates = mutableListOf<DuoHotCandidate>()
@@ -324,15 +339,9 @@ class DuoHotFeedRepository(
             return PoolFetchResult.Failed(message = firstError ?: "All hot-list page requests failed")
         }
 
-        val localCached = try {
-            cachedCandidates?.invoke().orEmpty()
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (_: Throwable) {
-            emptyList()
+        val merged = withContext(Dispatchers.Default) {
+            mergeByPostId(localCached + remoteCandidates)
         }
-
-        val merged = mergeByPostId(localCached + remoteCandidates)
         return PoolFetchResult.Loaded(
             cache = CandidateCache(
                 candidates = merged,
@@ -354,14 +363,48 @@ class DuoHotFeedRepository(
         private const val DECAY_WEEK = 0.55
         private const val FALLBACK_UNKNOWN_AGE_HOURS = 12.0
 
+        private class ScoredCandidate(
+            val summary: PostSummary,
+            val score: Double,
+            val ageHours: Double?,
+        )
+
+        private val DAY_LATEST_COMPARATOR =
+            Comparator<ScoredCandidate> { a, b ->
+                val c1 = (b.summary.commentCount ?: 0).compareTo(a.summary.commentCount ?: 0)
+                if (c1 != 0) return@Comparator c1
+                val c2 = b.score.compareTo(a.score)
+                if (c2 != 0) return@Comparator c2
+                val c3 = (b.summary.viewCount ?: 0).compareTo(a.summary.viewCount ?: 0)
+                if (c3 != 0) return@Comparator c3
+                b.summary.postId.compareTo(a.summary.postId)
+            }
+
+        private val HOT_SCORE_COMPARATOR =
+            Comparator<ScoredCandidate> { a, b ->
+                val c1 = b.score.compareTo(a.score)
+                if (c1 != 0) return@Comparator c1
+                val c2 = (b.summary.commentCount ?: 0).compareTo(a.summary.commentCount ?: 0)
+                if (c2 != 0) return@Comparator c2
+                val c3 = (b.summary.viewCount ?: 0).compareTo(a.summary.viewCount ?: 0)
+                if (c3 != 0) return@Comparator c3
+                b.summary.postId.compareTo(a.summary.postId)
+            }
+
         /** Convenience wrapper for reusing `PostRemoteDataSource.loadList(...).posts`. */
         fun fromSummaries(
             clock: AppClock = AppClock.System,
             fetch: suspend (page: Int) -> Result<List<PostSummary>>,
         ): DuoHotPageFetcher = DuoHotPageFetcher { page ->
-            fetch(page).map { summaries ->
-                val now = clock.nowMillis()
-                summaries.map { DuoHotCandidate.fromSummary(it, now) }
+            val fetched = fetch(page)
+            if (fetched.isFailure) {
+                Result.failure(fetched.exceptionOrNull()!!)
+            } else {
+                val summaries = fetched.getOrDefault(emptyList())
+                withContext(Dispatchers.Default) {
+                    val now = clock.nowMillis()
+                    Result.success(summaries.map { DuoHotCandidate.fromSummary(it, now) })
+                }
             }
         }
 
@@ -391,45 +434,41 @@ class DuoHotFeedRepository(
             nowMillis: Long,
             maxItems: Int = DEFAULT_MAX_ITEMS,
             shouldHidePost: (PostSummary) -> Boolean = { it.isBlocked },
+            alreadyDeduped: Boolean = false,
         ): List<DuoHotItem> {
-            val deduped = mergeByPostId(candidates)
-            val scored = deduped.mapNotNull { candidate ->
+            val limit = maxItems.coerceAtLeast(0)
+            if (limit == 0 || candidates.isEmpty()) return emptyList()
+            val deduped = if (alreadyDeduped) candidates else mergeByPostId(candidates)
+            val scored = ArrayList<ScoredCandidate>(deduped.size)
+            for (candidate in deduped) {
                 val summary = candidate.summary
-                if (summary.isPinned || shouldHidePost(summary)) return@mapNotNull null
+                if (summary.isPinned || shouldHidePost(summary)) continue
                 val ageHours = candidate.ageHours(nowMillis)
-                if (ageHours != null && ageHours > window.maxAgeHours) return@mapNotNull null
+                if (ageHours != null && ageHours > window.maxAgeHours) continue
                 val score = computeHotScore(
                     replies = summary.commentCount,
                     views = summary.viewCount,
                     ageHours = ageHours,
                     window = window,
                 )
-                Triple(candidate, score, ageHours)
+                scored.add(ScoredCandidate(summary = summary, score = score, ageHours = ageHours))
             }
+            if (scored.isEmpty()) return emptyList()
             val comparator = when (window) {
-                DuoHotWindow.DAY_LATEST -> compareByDescending<Triple<DuoHotCandidate, Double, Double?>> {
-                    it.first.summary.commentCount ?: 0
-                }.thenByDescending { it.second }
-                    .thenByDescending { it.first.summary.viewCount ?: 0 }
-                    .thenByDescending { it.first.summary.postId }
-
-                DuoHotWindow.TODAY, DuoHotWindow.WEEK -> compareByDescending<Triple<DuoHotCandidate, Double, Double?>> {
-                    it.second
-                }.thenByDescending { it.first.summary.commentCount ?: 0 }
-                    .thenByDescending { it.first.summary.viewCount ?: 0 }
-                    .thenByDescending { it.first.summary.postId }
+                DuoHotWindow.DAY_LATEST -> DAY_LATEST_COMPARATOR
+                DuoHotWindow.TODAY, DuoHotWindow.WEEK -> HOT_SCORE_COMPARATOR
             }
-            return scored
-                .sortedWith(comparator)
-                .take(maxItems.coerceAtLeast(0))
-                .mapIndexed { index, (candidate, score, ageHours) ->
-                    DuoHotItem(
-                        rank = index + 1,
-                        summary = candidate.summary,
-                        score = score,
-                        ageHours = ageHours,
-                    )
-                }
+            scored.sortWith(comparator)
+            val outSize = minOf(scored.size, limit)
+            return List(outSize) { index ->
+                val item = scored[index]
+                DuoHotItem(
+                    rank = index + 1,
+                    summary = item.summary,
+                    score = item.score,
+                    ageHours = item.ageHours,
+                )
+            }
         }
 
         internal fun mergeByPostId(candidates: List<DuoHotCandidate>): List<DuoHotCandidate> {

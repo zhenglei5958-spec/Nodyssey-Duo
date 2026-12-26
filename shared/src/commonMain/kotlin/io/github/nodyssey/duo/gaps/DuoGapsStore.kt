@@ -5,20 +5,25 @@ import io.github.plaza.core.AppClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.number
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import kotlin.concurrent.Volatile
 import kotlin.time.Instant
 
 @Serializable
@@ -48,19 +53,27 @@ class DuoGapsStore(
         json = json,
     )
 
+    private data class SaveJobs(
+        val rules: Job? = null,
+        val lowLevel: Job? = null,
+        val relations: Job? = null,
+    )
+
     private val persistMutex = Mutex()
-    private var rulesSaveJob: Job? = null
-    private var lowLevelSaveJob: Job? = null
-    private var relationsSaveJob: Job? = null
+    private val jobState = MutableStateFlow(SaveJobs())
 
-    @Volatile
-    private var rulesDirty = false
+    private val rulesMutationGen = MutableStateFlow(0L)
+    private var rulesPersistedGen = 0L
 
-    @Volatile
-    private var lowLevelDirty = false
+    private val lowLevelMutationGen = MutableStateFlow(0L)
+    private var lowLevelPersistedGen = 0L
 
-    @Volatile
-    private var relationsDirty = false
+    private val relationsMutationGen = MutableStateFlow(0L)
+    private var relationsPersistedGen = 0L
+
+    private val isRulesDirty: Boolean get() = rulesMutationGen.value > rulesPersistedGen
+    private val isLowLevelDirty: Boolean get() = lowLevelMutationGen.value > lowLevelPersistedGen
+    private val isRelationsDirty: Boolean get() = relationsMutationGen.value > relationsPersistedGen
 
     private val _isLoaded = MutableStateFlow(false)
     val isLoaded: StateFlow<Boolean> = _isLoaded.asStateFlow()
@@ -80,42 +93,59 @@ class DuoGapsStore(
     val relations: StateFlow<DuoRelationSnapshot> = relationStore.snapshot
 
     suspend fun load(forceReload: Boolean = false) {
+        if (_isLoaded.value && !forceReload) return
+
         persistMutex.withLock {
             if (_isLoaded.value && !forceReload) return@withLock
 
-            if (!rulesDirty) {
-                val rulesRaw = keyValueStore.read(KEY_RULES)
-                if (!rulesDirty && !rulesRaw.isNullOrBlank()) {
-                    val decoded = runCatching {
-                        json.decodeFromString(PersistedKeywordRules.serializer(), rulesRaw)
-                    }.getOrNull()
-                    if (decoded != null && !rulesDirty) {
-                        _keywordFilterEnabled.value = decoded.enabled
-                        val list = decoded.rules.map { (pattern, entry) -> entry.toRule(pattern) }
-                        _keywordRules.value = list
-                        _compiledRules.value = DuoRuleMatcher.compile(list)
-                    }
-                }
+            val needRules = !isRulesDirty
+            val needLowLevel = !isLowLevelDirty
+            val needRelations = !isRelationsDirty
+
+            val (rulesRaw, lowLevelRaw, relationsRaw) = coroutineScope {
+                val r1 = async { if (needRules) keyValueStore.read(KEY_RULES) else null }
+                val r2 = async { if (needLowLevel) keyValueStore.read(KEY_LOW_LEVEL_HIDE) else null }
+                val r3 = async { if (needRelations) keyValueStore.read(KEY_RELATIONS) else null }
+                Triple(r1.await(), r2.await(), r3.await())
             }
-            if (!lowLevelDirty) {
-                val lowLevelRaw = keyValueStore.read(KEY_LOW_LEVEL_HIDE)
-                if (!lowLevelDirty && !lowLevelRaw.isNullOrBlank()) {
-                    _lowLevelHideEnabled.value = lowLevelRaw.toBooleanStrictOrNull() ?: true
-                }
-            }
-            if (!relationsDirty) {
-                val relationsRaw = keyValueStore.read(KEY_RELATIONS)
-                if (!relationsDirty && !relationsRaw.isNullOrBlank()) {
-                    DuoRelationStore.decodeSnapshot(relationsRaw, json)?.let { snapshot ->
-                        if (!relationsDirty) relationStore.replaceSnapshot(snapshot)
+
+            val (parsedRules, parsedCompiled, parsedRelations) = withContext(Dispatchers.Default) {
+                val decodedRules =
+                    if (!isRulesDirty && !rulesRaw.isNullOrBlank()) {
+                        runCatching {
+                            json.decodeFromString(PersistedKeywordRules.serializer(), rulesRaw)
+                        }.getOrNull()
+                    } else {
+                        null
                     }
-                }
+                val ruleList = decodedRules?.rules?.map { (pattern, entry) -> entry.toRule(pattern) }
+                val compiled = ruleList?.let(DuoRuleMatcher::compile)
+                val relSnapshot =
+                    if (!isRelationsDirty && !relationsRaw.isNullOrBlank()) {
+                        DuoRelationStore.decodeSnapshot(relationsRaw, json)
+                    } else {
+                        null
+                    }
+                Triple(decodedRules?.let { it.enabled to ruleList!! }, compiled, relSnapshot)
+            }
+
+            if (!isRulesDirty && parsedRules != null && parsedCompiled != null) {
+                _keywordFilterEnabled.value = parsedRules.first
+                _keywordRules.value = parsedRules.second
+                _compiledRules.value = parsedCompiled
+            }
+            if (!isLowLevelDirty && !lowLevelRaw.isNullOrBlank()) {
+                _lowLevelHideEnabled.value = lowLevelRaw.toBooleanStrictOrNull() ?: true
+            }
+            if (!isRelationsDirty && parsedRelations != null) {
+                relationStore.replaceSnapshot(parsedRelations)
             }
             _isLoaded.value = true
         }
     }
 
     fun setKeywordFilterEnabled(enabled: Boolean) {
+        if (_keywordFilterEnabled.value == enabled) return
         _keywordFilterEnabled.value = enabled
         scheduleRulesSave()
     }
@@ -147,16 +177,20 @@ class DuoGapsStore(
     }
 
     fun removeRule(pattern: String) {
-        replaceRules(_keywordRules.value.filterNot { it.pattern == pattern })
+        val current = _keywordRules.value
+        if (current.none { it.pattern == pattern }) return
+        replaceRules(current.filterNot { it.pattern == pattern })
     }
 
     fun replaceRules(rules: List<DuoKeywordRule>) {
+        if (_keywordRules.value == rules && _isLoaded.value) return
         _keywordRules.value = rules
         _compiledRules.value = DuoRuleMatcher.compile(rules)
         scheduleRulesSave()
     }
 
     fun setLowLevelHideEnabled(enabled: Boolean) {
+        if (_lowLevelHideEnabled.value == enabled) return
         _lowLevelHideEnabled.value = enabled
         scheduleLowLevelSave()
     }
@@ -166,13 +200,17 @@ class DuoGapsStore(
         remark: String = "",
         userId: String? = null,
     ) {
+        val before = relationStore.snapshot.value
         relationStore.addOrUpdateFriend(username = username, remark = remark, userId = userId)
-        scheduleRelationsSave()
+        if (relationStore.snapshot.value !== before) {
+            scheduleRelationsSave()
+        }
     }
 
     fun removeFriend(username: String) {
-        relationStore.removeFriend(username)
-        scheduleRelationsSave()
+        if (relationStore.removeFriend(username)) {
+            scheduleRelationsSave()
+        }
     }
 
     suspend fun addOrUpdateBlacklist(
@@ -207,8 +245,11 @@ class DuoGapsStore(
     }
 
     fun updateRelationSettings(transform: (DuoRelationSettings) -> DuoRelationSettings) {
+        val before = relationStore.snapshot.value
         relationStore.updateSettings(transform)
-        scheduleRelationsSave()
+        if (relationStore.snapshot.value != before) {
+            scheduleRelationsSave()
+        }
     }
 
     fun exportRelationsJson(): String = relationStore.exportJson()
@@ -247,74 +288,86 @@ class DuoGapsStore(
     )
 
     suspend fun flush() {
-        rulesSaveJob?.cancel()
-        lowLevelSaveJob?.cancel()
-        relationsSaveJob?.cancel()
-        rulesSaveJob = null
-        lowLevelSaveJob = null
-        relationsSaveJob = null
+        val prev = jobState.getAndUpdate { SaveJobs() }
+        prev.rules?.cancel()
+        prev.lowLevel?.cancel()
+        prev.relations?.cancel()
         persistMutex.withLock {
-            if (!_isLoaded.value && !rulesDirty && !lowLevelDirty && !relationsDirty) return@withLock
-            if (rulesDirty) writeRulesNow()
-            if (lowLevelDirty) writeLowLevelNow()
-            if (relationsDirty) writeRelationsNow()
+            if (!_isLoaded.value && !isRulesDirty && !isLowLevelDirty && !isRelationsDirty) return@withLock
+            if (isRulesDirty) writeRulesNow()
+            if (isLowLevelDirty) writeLowLevelNow()
+            if (isRelationsDirty) writeRelationsNow()
         }
     }
 
     private fun scheduleRulesSave() {
-        rulesDirty = true
-        rulesSaveJob?.cancel()
-        rulesSaveJob = scope.launch {
+        rulesMutationGen.update { it + 1L }
+        val nextJob = scope.launch {
             if (persistDebounceMillis > 0L) delay(persistDebounceMillis)
             persistMutex.withLock {
-                if (rulesDirty) writeRulesNow()
+                if (isRulesDirty) writeRulesNow()
             }
         }
+        jobState.getAndUpdate { it.copy(rules = nextJob) }.rules?.cancel()
     }
 
     private fun scheduleLowLevelSave() {
-        lowLevelDirty = true
-        lowLevelSaveJob?.cancel()
-        lowLevelSaveJob = scope.launch {
+        lowLevelMutationGen.update { it + 1L }
+        val nextJob = scope.launch {
             if (persistDebounceMillis > 0L) delay(persistDebounceMillis)
             persistMutex.withLock {
-                if (lowLevelDirty) writeLowLevelNow()
+                if (isLowLevelDirty) writeLowLevelNow()
             }
         }
+        jobState.getAndUpdate { it.copy(lowLevel = nextJob) }.lowLevel?.cancel()
     }
 
     private fun scheduleRelationsSave() {
-        relationsDirty = true
-        relationsSaveJob?.cancel()
-        relationsSaveJob = scope.launch {
+        relationsMutationGen.update { it + 1L }
+        val nextJob = scope.launch {
             if (persistDebounceMillis > 0L) delay(persistDebounceMillis)
             persistMutex.withLock {
-                if (relationsDirty) writeRelationsNow()
+                if (isRelationsDirty) writeRelationsNow()
             }
         }
+        jobState.getAndUpdate { it.copy(relations = nextJob) }.relations?.cancel()
     }
 
     private suspend fun writeRulesNow() {
-        rulesDirty = false
-        val map = linkedMapOf<String, DuoKeywordRuleEntryJson>()
-        for (rule in _keywordRules.value) {
+        val targetGen = rulesMutationGen.value
+        val enabled = _keywordFilterEnabled.value
+        val rulesSnapshot = _keywordRules.value
+        val map = LinkedHashMap<String, DuoKeywordRuleEntryJson>(rulesSnapshot.size)
+        for (rule in rulesSnapshot) {
             map[rule.pattern] = DuoKeywordRuleEntryJson.fromRule(rule)
         }
         val payload = PersistedKeywordRules(
-            enabled = _keywordFilterEnabled.value,
+            enabled = enabled,
             rules = map,
         )
-        keyValueStore.write(KEY_RULES, json.encodeToString(PersistedKeywordRules.serializer(), payload))
+        val encoded = json.encodeToString(PersistedKeywordRules.serializer(), payload)
+        withContext(NonCancellable) {
+            keyValueStore.write(KEY_RULES, encoded)
+            if (rulesPersistedGen < targetGen) rulesPersistedGen = targetGen
+        }
     }
 
     private suspend fun writeLowLevelNow() {
-        lowLevelDirty = false
-        keyValueStore.write(KEY_LOW_LEVEL_HIDE, _lowLevelHideEnabled.value.toString())
+        val targetGen = lowLevelMutationGen.value
+        val encoded = _lowLevelHideEnabled.value.toString()
+        withContext(NonCancellable) {
+            keyValueStore.write(KEY_LOW_LEVEL_HIDE, encoded)
+            if (lowLevelPersistedGen < targetGen) lowLevelPersistedGen = targetGen
+        }
     }
 
     private suspend fun writeRelationsNow() {
-        relationsDirty = false
-        keyValueStore.write(KEY_RELATIONS, relationStore.exportJson())
+        val targetGen = relationsMutationGen.value
+        val encoded = relationStore.exportJson()
+        withContext(NonCancellable) {
+            keyValueStore.write(KEY_RELATIONS, encoded)
+            if (relationsPersistedGen < targetGen) relationsPersistedGen = targetGen
+        }
     }
 
     private fun formatNow(): String {

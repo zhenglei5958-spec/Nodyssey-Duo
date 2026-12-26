@@ -62,6 +62,7 @@ class RobolectricApp :
     override fun prepareTest(test: Any?) = Unit
 
     override fun afterTest(method: Method?) {
+        cancelBackgroundWorkForTest()
         shadowOf(Looper.getMainLooper()).idle()
     }
 }

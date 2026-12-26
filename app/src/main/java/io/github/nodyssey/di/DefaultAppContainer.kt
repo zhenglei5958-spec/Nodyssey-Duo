@@ -16,6 +16,8 @@ import io.github.nodyssey.core.net.AppProxyAuthenticator
 import io.github.nodyssey.core.net.AppProxySelector
 import io.github.nodyssey.core.net.AppSocksAuthenticator
 import io.github.nodyssey.core.net.DynamicSignTransport
+import io.github.nodyssey.core.net.JsonPostResponse
+import io.github.nodyssey.core.net.JsonSource
 import io.github.nodyssey.core.net.LiveProxyConfig
 import io.github.nodyssey.core.net.NodeSeekJsonClient
 import io.github.nodyssey.core.net.SiteTransportLifetime
@@ -181,6 +183,9 @@ import io.github.plaza.core.net.BrowserHeadersInterceptor
 import io.github.plaza.core.net.ChallengeRecoveringTransport
 import io.github.plaza.core.net.CookieScrubbingTransport
 import io.github.plaza.core.net.CrossOriginRefererInterceptor
+import io.github.plaza.core.net.HttpRequest
+import io.github.plaza.core.net.HttpResponse
+import io.github.plaza.core.net.HttpTransport
 import io.github.plaza.core.net.OkHttpTransport
 import io.github.plaza.core.net.REQUEST_ID_HEADER
 import io.github.plaza.core.net.RetryingTransport
@@ -188,6 +193,7 @@ import io.github.plaza.core.net.SessionCookies
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.core.net.SiteException
 import io.github.plaza.core.net.SiteHtmlClient
+import io.github.plaza.core.net.UploadProgress
 import io.github.plaza.core.net.UserAgent
 import io.github.plaza.core.net.WebViewCookieJar
 import io.github.plaza.core.net.WebViewCookieStore
@@ -205,6 +211,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -283,6 +290,10 @@ class DefaultAppContainer(
         } finally {
             work.cancel()
         }
+    }
+
+    internal fun cancelBackgroundScopeForTest() {
+        appScope.cancel()
     }
 
     /** Stop the graph without signing out, deleting rows, or closing shared per-site Room handles. */
@@ -727,10 +738,23 @@ class DefaultAppContainer(
     private val jsonClient by lazy { NodeSeekJsonClient(transport, dispatchers) }
 
     override val lotteryRepository: LotteryRepository by lazy {
+        val lazyJson = object : JsonSource {
+            override suspend fun getJson(path: String, referer: String): String =
+                jsonClient.getJson(path, referer)
+
+            override suspend fun postJson(path: String, referer: String): JsonPostResponse =
+                jsonClient.postJson(path, referer)
+        }
+        val lazyBeacon = object : HttpTransport {
+            private val delegate by lazy { lifetime.guard(OkHttpTransport(imageContentClient)) }
+
+            override suspend fun execute(request: HttpRequest, onUploadProgress: UploadProgress?): HttpResponse =
+                delegate.execute(request, onUploadProgress)
+        }
         NetworkLotteryRepository(
             store = LotteryStore(appContext.lotteryDataStore, site),
-            source = jsonClient,
-            beaconTransport = lifetime.guard(OkHttpTransport(imageContentClient)),
+            source = lazyJson,
+            beaconTransport = lazyBeacon,
             dispatchers = dispatchers,
             platform = AndroidLotteryPlatform(appContext, site),
             currentProfile = {

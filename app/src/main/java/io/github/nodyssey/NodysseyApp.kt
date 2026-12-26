@@ -28,7 +28,6 @@ import io.github.nodyssey.data.offline.OfflineWork
 import io.github.nodyssey.di.AndroidAppContainer
 import io.github.nodyssey.di.AndroidSiteDatabases
 import io.github.nodyssey.di.DefaultAppContainer
-import io.github.nodyssey.di.settingsDataStore
 import io.github.nodyssey.image.AvifImageDecoder
 import io.github.nodyssey.image.EinkAwareCrossfade
 import io.github.nodyssey.image.ImageCallRouter
@@ -44,6 +43,7 @@ import io.github.plaza.designsys.image.LongLivedImageCacheStrategy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -107,11 +107,6 @@ open class NodysseyApp :
 
     override fun onCreate() {
         super.onCreate()
-        // Prewarm settings DataStore on IO in parallel with Conscrypt + WebView UA init so
-        // MainActivity.readSettingsForFirstFrame hits warm in-memory state instead of disk wait.
-        applicationScope.launch(Dispatchers.IO) {
-            runCatchingExceptCancellation { settingsDataStore.data.first() }
-        }
         BundledEch.install()
         val webViewNetworkState = { webViewProxy.state }
         fun newContainer() = DefaultAppContainer(
@@ -140,9 +135,7 @@ open class NodysseyApp :
         )
         enableDebugStrictMode()
 
-        applicationScope.launch(Dispatchers.IO) {
-            NotificationChannels.ensure(this@NodysseyApp)
-        }
+        NotificationChannels.ensure(this)
         applicationScope.launch {
             runCatchingExceptCancellation { container.lotteryRepository?.synchronize() }
         }
@@ -193,6 +186,13 @@ open class NodysseyApp :
                 .map { it.einkMode }
                 .distinctUntilChanged()
                 .collect { eink -> EinkAwareCrossfade.crossfading = !eink }
+        }
+    }
+
+    internal fun cancelBackgroundWorkForTest() {
+        applicationScope.cancel()
+        if (::sites.isInitialized) {
+            sites.state.value.graph.cancelBackgroundScopeForTest()
         }
     }
 

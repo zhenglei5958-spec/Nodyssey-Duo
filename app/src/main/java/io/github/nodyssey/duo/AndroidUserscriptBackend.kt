@@ -471,9 +471,11 @@ class AndroidUserscriptBackend(
                             store.flushAll()
                             runCatching { CookieManager.getInstance().flush() }
                         }
+
                         Lifecycle.Event.ON_RESUME -> {
                             webViewRef?.onResume()
                         }
+
                         else -> Unit
                     }
                 }

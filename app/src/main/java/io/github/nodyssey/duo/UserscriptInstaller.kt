@@ -154,10 +154,12 @@ class UserscriptInstaller(
         val hashByUrl =
             when (distinctRequires.size) {
                 0 -> emptyMap()
+
                 1 -> {
                     val reqUrl = distinctRequires[0]
                     mapOf(reqUrl to store.saveRequire(fetchText(reqUrl, MAX_REQUIRE_BYTES)))
                 }
+
                 else ->
                     coroutineScope {
                         distinctRequires

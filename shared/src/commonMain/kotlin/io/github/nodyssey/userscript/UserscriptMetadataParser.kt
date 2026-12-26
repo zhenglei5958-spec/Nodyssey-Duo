@@ -31,11 +31,17 @@ object UserscriptMetadataParser {
             if (value.isEmpty()) continue
             when (key) {
                 "match" -> match += value
+
                 "exclude", "exclude-match" -> exclude += value
+
                 "include" -> include += value
+
                 "require" -> require += value
+
                 "grant" -> if (value != "none") grant += value
+
                 "connect" -> connect += value
+
                 else -> if (!singleValues.containsKey(key)) {
                     singleValues[key] = value
                 }

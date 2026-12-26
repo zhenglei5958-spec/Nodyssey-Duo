@@ -539,7 +539,9 @@ class UserscriptStore(
                 val c = cs[i]
                 when {
                     c.code <= 0x7F -> count += 1
+
                     c.code <= 0x7FF -> count += 2
+
                     c.isHighSurrogate() -> {
                         if (i + 1 < len && cs[i + 1].isLowSurrogate()) {
                             count += 4
@@ -548,6 +550,7 @@ class UserscriptStore(
                             count += 3
                         }
                     }
+
                     else -> count += 3
                 }
                 i++

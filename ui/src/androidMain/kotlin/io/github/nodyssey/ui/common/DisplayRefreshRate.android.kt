@@ -75,8 +75,10 @@ private fun Display.modeSpecs(): List<RefreshRateMode> {
     return supportedModes.map { candidate ->
         val isSeamless =
             current != null &&
-                (candidate.modeId == current.modeId ||
-                    (seamlessRates != null && seamlessRates.any { abs(it - candidate.refreshRate) < 0.05f }))
+                (
+                    candidate.modeId == current.modeId ||
+                        (seamlessRates != null && seamlessRates.any { abs(it - candidate.refreshRate) < 0.05f })
+                    )
         RefreshRateMode(
             width = candidate.physicalWidth,
             height = candidate.physicalHeight,

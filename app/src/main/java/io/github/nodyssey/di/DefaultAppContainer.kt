@@ -1354,12 +1354,14 @@ class DefaultAppContainer(
                         relations.settings.blacklistEnabled &&
                             relations.blacklist[author]?.mode == DuoBlacklistMode.OFFICIAL
                     isOfficialBlocked ||
-                        (store.keywordFilterEnabled.value &&
-                            store.compiledRules.value.shouldHide(
-                                text = summary.title,
-                                scope = DuoRuleScope.POST_LIST_TITLE,
-                                isFriend = isFriend,
-                            ))
+                        (
+                            store.keywordFilterEnabled.value &&
+                                store.compiledRules.value.shouldHide(
+                                    text = summary.title,
+                                    scope = DuoRuleScope.POST_LIST_TITLE,
+                                    isFriend = isFriend,
+                                )
+                            )
                 }
             },
         )

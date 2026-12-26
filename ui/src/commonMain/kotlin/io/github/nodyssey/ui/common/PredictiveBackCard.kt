@@ -615,18 +615,19 @@ private data class PredictiveBackScene<T : Any>(
             onDispose { backCard.onSceneDisposed(key, compositionToken) }
         }
         val isHiddenAfterCommit = backCard.isCommittedHidden(key, compositionToken)
-        if (isHiddenAfterCommit) return@content
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .predictiveBackSceneLayer(key, backCard, compositionToken),
-        ) {
+        if (!isHiddenAfterCommit) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .predictiveBackSceneContentLayer(key, backCard),
+                    .predictiveBackSceneLayer(key, backCard, compositionToken),
             ) {
-                delegate.content()
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .predictiveBackSceneContentLayer(key, backCard),
+                ) {
+                    delegate.content()
+                }
             }
         }
     }

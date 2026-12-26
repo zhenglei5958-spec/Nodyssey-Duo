@@ -25,6 +25,8 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -80,6 +82,7 @@ import io.github.nodyssey.ui.common.compactCount
 import io.github.nodyssey.ui.common.describedAsLoading
 import io.github.nodyssey.ui.common.lockBadgeDescription
 import io.github.nodyssey.ui.common.postCardTitleStyle
+import io.github.nodyssey.ui.common.rememberShareText
 import io.github.nodyssey.ui.common.rememberTabPagerState
 import io.github.nodyssey.ui.common.sharedThreadAuthor
 import io.github.nodyssey.ui.common.sharedThreadBoard
@@ -89,11 +92,14 @@ import io.github.nodyssey.ui.common.spaceOrigin
 import io.github.nodyssey.ui.common.webViewUrl
 import io.github.nodyssey.ui.postlist.toSiteError
 import io.github.nodyssey.ui.resources.Res
+import io.github.nodyssey.ui.resources.action_copy_link
 import io.github.nodyssey.ui.resources.action_more
 import io.github.nodyssey.ui.resources.action_open_in_browser
 import io.github.nodyssey.ui.resources.action_retry
+import io.github.nodyssey.ui.resources.action_share
 import io.github.nodyssey.ui.resources.assets_level
 import io.github.nodyssey.ui.resources.post_badge_private
+import io.github.nodyssey.ui.resources.post_link_copied
 import io.github.nodyssey.ui.resources.post_reply_count
 import io.github.nodyssey.ui.resources.post_view_count
 import io.github.nodyssey.ui.resources.profile_edit
@@ -414,25 +420,49 @@ internal fun spaceTopBarActions(
                 onClick = { onOpenBrowser(spaceUrl) },
                 symbol = "safari",
             ),
-            compose = { SpaceOverflowMenu(onOpenBrowser = { onOpenBrowser(spaceUrl) }) },
+            compose = { SpaceOverflowMenu(spaceUrl = spaceUrl, onOpenBrowser = { onOpenBrowser(spaceUrl) }) },
         ),
     )
 }
 
 @Composable
-private fun SpaceOverflowMenu(onOpenBrowser: () -> Unit) {
+private fun SpaceOverflowMenu(
+    spaceUrl: String,
+    onOpenBrowser: () -> Unit,
+) {
     var open by remember { mutableStateOf(false) }
+    val copy = rememberClipboardCopy()
+    val shareText = rememberShareText()
+    val linkCopied = stringResource(Res.string.post_link_copied)
+    val shareLabel = stringResource(Res.string.action_share)
     Box {
         IconButton(onClick = { open = true }) {
             PlazaIcon(
-                PlazaIcons.OpenInNew,
+                Icons.Default.MoreVert,
                 contentDescription = stringResource(Res.string.action_more),
                 modifier = Modifier.size(20.dp),
             )
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             DropdownMenuItem(
+                text = { Text(stringResource(Res.string.action_copy_link)) },
+                leadingIcon = { PlazaIcon(PlazaIcons.Link, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                onClick = {
+                    open = false
+                    copy("space", spaceUrl, linkCopied)
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(shareLabel) },
+                leadingIcon = { PlazaIcon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                onClick = {
+                    open = false
+                    shareText(spaceUrl, shareLabel)
+                },
+            )
+            DropdownMenuItem(
                 text = { Text(stringResource(Res.string.action_open_in_browser)) },
+                leadingIcon = { PlazaIcon(PlazaIcons.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp)) },
                 onClick = {
                     open = false
                     onOpenBrowser()

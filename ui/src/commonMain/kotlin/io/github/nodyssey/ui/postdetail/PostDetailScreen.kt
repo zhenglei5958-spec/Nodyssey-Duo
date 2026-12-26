@@ -1203,6 +1203,13 @@ fun PostDetailScreen(
         // The floor as it is now, not as it was when the panel opened: a mark landing while the
         // panel is up has to turn its tile to 已表态 rather than leave it offering a second spend.
         val live = state.contentWithId(target.content.commentId) ?: target.content
+        val floorNumber = NodeSeekSite.parseFloorNumber(live.floor)
+        val liveFloorUrl =
+            if (floorNumber != null && floorNumber > 0) {
+                NodeSeekSite.BASE_URL + NodeSeekSite.postPath(state.postId, NodeSeekSite.pageOfFloor(floorNumber)) + "#$floorNumber"
+            } else {
+                postUrl
+            }
         FloorActionSheet(
             content = live,
             actions = target,
@@ -1214,6 +1221,8 @@ fun PostDetailScreen(
                 reactTo(live, action)
             },
             onSelectTitle = { titleToCopy = it },
+            floorUrl = liveFloorUrl,
+            postTitle = state.title,
             onShareImage = if (shareImage != null && shareImageOf == null) ({ shareImageOf = live }) else null,
             onPin = if (state.isSignedIn && live.canPin && state.pendingCommentPin == null) {
                 { live.commentId?.let(onRequestCommentPin) }
@@ -1594,7 +1603,10 @@ private fun DetailTopBar(
         }
     val refreshLabel = stringResource(Res.string.action_refresh)
     val copyLinkLabel = stringResource(Res.string.action_copy_link)
+    val openInBrowserLabel = stringResource(Res.string.action_open_in_browser)
     val trackLabel = stringResource(Res.string.post_track_thread)
+    val sharePayload = if (title.isNotBlank()) "$title\n$postUrl" else postUrl
+    val shareHeader = title.ifBlank { shareLabel }
 
     val nativeMenu = remember(
         onOriginal,
@@ -1609,12 +1621,31 @@ private fun DetailTopBar(
         postUrl,
         linkCopied,
         shareLabel,
-        title,
+        sharePayload,
+        shareHeader,
+        openInBrowserLabel,
+        onOpenInBrowser,
         tracked,
         trackLabel,
         onToggleTrack,
     ) {
         buildList {
+            add(
+                GlassMenuAction(
+                    copyLinkLabel,
+                    { copy("post", postUrl, linkCopied) },
+                    symbol = "link",
+                    icon = PlazaIcons.Link,
+                ),
+            )
+            add(
+                GlassMenuAction(
+                    shareLabel,
+                    { shareText(sharePayload, shareHeader) },
+                    symbol = "square.and.arrow.up",
+                    icon = Icons.Default.Share,
+                ),
+            )
             onOriginal?.let {
                 add(GlassMenuAction(openOriginalPostLabel, it, symbol = "arrow.up.to.line", icon = PlazaIcons.VerticalAlignTop))
             }
@@ -1634,22 +1665,6 @@ private fun DetailTopBar(
             add(
                 GlassMenuAction(refreshLabel, onRefresh, symbol = "arrow.clockwise", icon = Icons.Default.Refresh),
             )
-            add(
-                GlassMenuAction(
-                    copyLinkLabel,
-                    { copy("post", postUrl, linkCopied) },
-                    symbol = "link",
-                    icon = PlazaIcons.Link,
-                ),
-            )
-            add(
-                GlassMenuAction(
-                    shareLabel,
-                    { shareText("$title\n$postUrl", shareLabel) },
-                    symbol = "square.and.arrow.up",
-                    icon = Icons.Default.Share,
-                ),
-            )
             tracked?.let { on ->
                 add(
                     GlassMenuAction(
@@ -1661,6 +1676,14 @@ private fun DetailTopBar(
                     ),
                 )
             }
+            add(
+                GlassMenuAction(
+                    openInBrowserLabel,
+                    onOpenInBrowser,
+                    symbol = "safari",
+                    icon = PlazaIcons.OpenInNew,
+                ),
+            )
         }
     }
     val popupMenuItems = remember(nativeMenu) {
@@ -1683,7 +1706,7 @@ private fun DetailTopBar(
             titleAction = onTitleClick?.takeIf { showTitle }?.let { GlassAction(openOriginalPostLabel, it) },
             back = if (showBackButton) GlassAction(stringResource(Res.string.action_back), onBack, symbol = "chevron.backward") else null,
             actions = listOf(
-                GlassAction(stringResource(Res.string.action_open_in_browser), onOpenInBrowser, symbol = "safari"),
+                GlassAction(shareLabel, { shareText(sharePayload, shareHeader) }, symbol = "square.and.arrow.up"),
                 GlassAction(stringResource(Res.string.action_more), {}, symbol = "ellipsis", menu = nativeMenu),
             ),
             modifier = Modifier.fillMaxWidth().height(statusBarHeight + TopBarHeight),
@@ -1779,12 +1802,12 @@ private fun DetailTopBar(
                                         MaterialTheme.colorScheme.onSurfaceVariant
                                     }
                                 IconButton(
-                                    onClick = onOpenInBrowser,
+                                    onClick = { shareText(sharePayload, shareHeader) },
                                     modifier = if (layers.backdropGlass) Modifier.size(48.dp) else Modifier,
                                 ) {
                                     PlazaIcon(
-                                        PlazaIcons.OpenInNew,
-                                        contentDescription = stringResource(Res.string.action_open_in_browser),
+                                        Icons.Default.Share,
+                                        contentDescription = shareLabel,
                                         tint = actionIconTint,
                                         modifier = Modifier.size(TopBarIconSize),
                                     )
@@ -3884,6 +3907,8 @@ private fun FloorActionSheet(
     onDismiss: () -> Unit,
     onReact: (ReactionAction) -> Unit,
     onSelectTitle: (String) -> Unit,
+    floorUrl: String? = null,
+    postTitle: String = "",
     /** 分享为图片; null where this platform has no share sheet, or while one is already being drawn. */
     onShareImage: (() -> Unit)? = null,
     onPin: (() -> Unit)? = null,
@@ -3892,7 +3917,11 @@ private fun FloorActionSheet(
     duoActionScope: kotlinx.coroutines.CoroutineScope? = null,
 ) {
     val copy = rememberClipboardCopy()
+    val shareText = rememberShareText()
     val copied = stringResource(Res.string.post_body_copied)
+    val linkCopied = stringResource(Res.string.post_link_copied)
+    val copyLinkLabel = stringResource(Res.string.action_copy_link)
+    val shareLabel = stringResource(Res.string.action_share)
     val notes = LocalUserNotes.current
     val sheetScope = duoActionScope ?: rememberCoroutineScope()
     val duoRelations =
@@ -3974,6 +4003,20 @@ private fun FloorActionSheet(
                         add(
                             Triple(PlazaIcons.ContentCopy, stringResource(Res.string.post_copy_body)) {
                                 copy("post", bodyText, copied)
+                            },
+                        )
+                    }
+                    floorUrl?.takeIf { it.isNotBlank() }?.let { url ->
+                        add(
+                            Triple(PlazaIcons.Link, copyLinkLabel) {
+                                copy("post", url, linkCopied)
+                            },
+                        )
+                        val shareHeader = listOfNotNull(postTitle.takeIf { it.isNotBlank() }, content.floor).joinToString(" ")
+                        val payload = if (shareHeader.isNotBlank()) "$shareHeader\n$url" else url
+                        add(
+                            Triple(Icons.Default.Share, shareLabel) {
+                                shareText(payload, shareHeader.ifBlank { shareLabel })
                             },
                         )
                     }

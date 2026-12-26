@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -89,10 +90,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.nodyssey.core.Site
+import io.github.nodyssey.ui.common.rememberShareText
 import io.github.nodyssey.ui.duo.engine.UserscriptBrowserHost
 import io.github.nodyssey.ui.login.LocalWebViewNetworkState
 import io.github.nodyssey.ui.login.WebViewNetworkState
 import io.github.nodyssey.ui.resources.Res
+import io.github.nodyssey.ui.resources.action_copy_link
+import io.github.nodyssey.ui.resources.action_share
 import io.github.nodyssey.ui.resources.duo_engine_browser_title
 import io.github.nodyssey.ui.resources.duo_engine_cancel
 import io.github.nodyssey.ui.resources.duo_engine_close
@@ -111,6 +115,7 @@ import io.github.nodyssey.ui.resources.duo_engine_proxy_applying
 import io.github.nodyssey.ui.resources.duo_engine_proxy_unavailable
 import io.github.nodyssey.ui.resources.duo_engine_reload
 import io.github.nodyssey.ui.resources.duo_engine_switch_site
+import io.github.nodyssey.ui.resources.post_link_copied
 import io.github.nodyssey.userscript.DefaultUserscriptDirectory
 import io.github.nodyssey.userscript.InstalledUserscript
 import io.github.nodyssey.userscript.UserscriptBackend
@@ -121,6 +126,9 @@ import io.github.nodyssey.userscript.UserscriptSuggestedLink
 import io.github.nodyssey.userscript.UserscriptUpdateResult
 import io.github.plaza.core.net.WebViewRequestRoute
 import io.github.plaza.designsys.component.PlazaBackHandler
+import io.github.plaza.designsys.component.PlazaIcon
+import io.github.plaza.designsys.component.PlazaIcons
+import io.github.plaza.designsys.component.rememberClipboardCopy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -524,6 +532,10 @@ class AndroidUserscriptBackend(
                                 contentDescription = stringResource(Res.string.duo_engine_reload),
                             )
                         }
+                        val copy = rememberClipboardCopy()
+                        val shareText = rememberShareText()
+                        val linkCopied = stringResource(Res.string.post_link_copied)
+                        val shareLabel = stringResource(Res.string.action_share)
                         Box {
                             IconButton(onClick = { showOverflow = true }) {
                                 Icon(imageVector = Icons.Default.MoreVert, contentDescription = null)
@@ -532,6 +544,24 @@ class AndroidUserscriptBackend(
                                 expanded = showOverflow,
                                 onDismissRequest = { showOverflow = false },
                             ) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(Res.string.action_copy_link)) },
+                                    leadingIcon = { PlazaIcon(PlazaIcons.Link, contentDescription = null) },
+                                    onClick = {
+                                        showOverflow = false
+                                        copy("url", currentUrl.ifBlank { siteOrigin }, linkCopied)
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(shareLabel) },
+                                    leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
+                                    onClick = {
+                                        showOverflow = false
+                                        val targetUrl = currentUrl.ifBlank { siteOrigin }
+                                        val payload = if (pageTitle.isNotBlank()) "$pageTitle\n$targetUrl" else targetUrl
+                                        shareText(payload, pageTitle.ifBlank { shareLabel })
+                                    },
+                                )
                                 DropdownMenuItem(
                                     text = { Text(stringResource(Res.string.duo_engine_open_manager)) },
                                     leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },

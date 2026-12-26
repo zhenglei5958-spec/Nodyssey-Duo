@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,10 +46,14 @@ import androidx.compose.ui.zIndex
 import io.github.nodyssey.core.NodeSeekSite
 import io.github.nodyssey.data.session.SessionRepository
 import io.github.nodyssey.ui.common.describedAsLoading
+import io.github.nodyssey.ui.common.rememberShareText
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.action_close
+import io.github.nodyssey.ui.resources.action_copy_link
 import io.github.nodyssey.ui.resources.action_open_in_external_browser
 import io.github.nodyssey.ui.resources.action_retry
+import io.github.nodyssey.ui.resources.action_share
+import io.github.nodyssey.ui.resources.post_link_copied
 import io.github.nodyssey.ui.resources.proxy_webview_unavailable
 import io.github.nodyssey.ui.resources.security_check_stalled
 import io.github.nodyssey.ui.resources.webview_load_failed
@@ -59,6 +64,9 @@ import io.github.plaza.core.net.isGenericSiteSecurityCheck
 import io.github.plaza.core.net.isSiteSecurityCheck
 import io.github.plaza.core.net.resolveUserAgent
 import io.github.plaza.designsys.component.PlazaBackHandler
+import io.github.plaza.designsys.component.PlazaIcon
+import io.github.plaza.designsys.component.PlazaIcons
+import io.github.plaza.designsys.component.rememberClipboardCopy
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.Json
@@ -288,6 +296,27 @@ internal fun WebViewScreen(
                 },
                 actions = {
                     if (canLeaveToBrowser) {
+                        val copy = rememberClipboardCopy()
+                        val shareText = rememberShareText()
+                        val linkCopied = stringResource(Res.string.post_link_copied)
+                        val shareLabel = stringResource(Res.string.action_share)
+                        IconButton(onClick = { copy("url", currentUrl, linkCopied) }) {
+                            PlazaIcon(
+                                PlazaIcons.Link,
+                                contentDescription = stringResource(Res.string.action_copy_link),
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                val payload = if (title.isNotBlank()) "$title\n$currentUrl" else currentUrl
+                                shareText(payload, title.ifBlank { shareLabel })
+                            },
+                        ) {
+                            Icon(
+                                Icons.Default.Share,
+                                contentDescription = shareLabel,
+                            )
+                        }
                         IconButton(onClick = { openExternal(currentUrl) }) {
                             Icon(
                                 Icons.AutoMirrored.Filled.ExitToApp,
